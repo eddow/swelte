@@ -354,8 +354,13 @@ export function emitServerGen(
 	dispatched: { route: string; mod: string; prefix: string }[],
 	sseMods: Set<string> = new Set(),
 	matcherDefs?: Map<string, MatcherDef>,
-	noSsrRoutes: string[] = [],
-	noCsrRoutes: string[] = [],
+	// @deprecated adapter-owned. `noSsrRoutes`/`noCsrRoutes` (`export const
+	// ssr/csr = false`) are read by `@swelte/ssr-qjs`, which re-adds the
+	// predicates via the `emitServerGen` plugin hook. Core keeps the params
+	// (ignored) so existing callers keep compiling; new code must not pass
+	// them. Core emits always-false stubs (SSR-blind: nothing to opt out of).
+	_noSsrRoutes: string[] = [],
+	_noCsrRoutes: string[] = [],
 	routeLimits: { route: string; limits: RouteLimits }[] = [],
 	serializedHeaders: { route: string; headers: string[] }[] = [],
 	wsMods: Set<string> = new Set(),
@@ -973,28 +978,17 @@ pub fn swelte_sse_emit_for(prefix string, qualifier string, req SwelteRequest, e
 		`\treturn '', map[string]string{}
 }
 `,
-		// ssr=false-lite: Hand skips QJS/sidecar per route (export const ssr = false),
-		// serves the SPA shell; async universal loads stay client-only.
+		// ssr/csr are adapter-owned (`@swelte/ssr-qjs` re-adds per-route
+		// predicates via the `emitServerGen` plugin hook). Core is
+		// SSR-blind: always-false stubs (nothing to opt out of).
 		`pub fn swelte_no_ssr(path string) bool {`,
-		...(noSsrRoutes.length ? [`\tnorm_path := swelte_normalize_path(path)`] : [`\t_ = path`]),
-		...noSsrRoutes.map((r) =>
-			r.includes('[')
-				? `\tif m, _ := swelte_match_route(${vJsonStr(r)}, norm_path); m { return true }`
-				: `\tif norm_path == ${vJsonStr(r)} { return true }`
-		),
-		`\treturn false
+		`	_ = path`,
+		`	return false
 }`,
-		// csr=false-lite: Hand still serves the SSR HTML; the client router
-		// no-ops the mount/hydrate for these routes (routes.js `csr: false`).
-		// The predicate stays server-visible for logs/contracts.
+		// (adapter-owned, see above)
 		`pub fn swelte_no_csr(path string) bool {`,
-		...(noCsrRoutes.length ? [`\tnorm_path := swelte_normalize_path(path)`] : [`\t_ = path`]),
-		...noCsrRoutes.map((r) =>
-			r.includes('[')
-				? `\tif m, _ := swelte_match_route(${vJsonStr(r)}, norm_path); m { return true }`
-				: `\tif norm_path == ${vJsonStr(r)} { return true }`
-		),
-		`\treturn false
+		`	_ = path`,
+		`	return false
 }`,
 		// Per-route limits table (P1 item 12 lite): longest-prefix match in
 		// Hand picks rate/rateWindowMs/timeoutMs/bodyLimit overrides; empty

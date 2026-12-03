@@ -125,24 +125,24 @@ export interface SvelteRouteEntry {
 	 * ancestor dir. `null` = inherit (absent everywhere = full chain, the
 	 * only historical behavior). */
 	layout: false | true | string | null
-	/** Per-route csr flag: `export const csr = false` in the sibling `.ts`
-	 * renders SSR HTML only (no client mount/hydrate for that leaf).
-	 * Default `true`. */
+	/** @deprecated adapter-owned. `export const csr = false` is read by
+	 * `@swelte/ssr-qjs` only (SSR HTML only, no client mount/hydrate).
+	 * Core always reports `true`; without the adapter it has no effect. */
 	csr: boolean
 	/** Per-route request limits (`export const limits = {...}` in the
 	 * sibling `.ts`, leaf wins, else nearest explicit wrapper, else null
 	 * = global env defaults). Enforced by Hand in `before_request`. */
 	limits: RouteLimits | null
-	/** Sibling universal load (`<basename>.ts` next to the `.svelte`,
+	/** Sibling universal load presence (`<basename>.ts` next to the `.svelte`,
 	 * e.g. `admin.ts` for `admin.svelte`, `+page.ts` for `+page.svelte`).
-	 * `'sync'` = SSR-applied in renderRoute; `'async'` = client-only
-	 * (`export const ssr = false`); `false` = no sibling load. Core reads
-	 * only the `export const ssr` marker (regex, no engine deps) — ssr-qjs
-	 * owns the sync-subset validation. */
+	 * `'sync'` = has `load`; `false` = no sibling load. Core is SSR-blind
+	 * (presence only) — `@swelte/ssr-qjs` refines sync/async via its own
+	 * `ssr` reader. `'async'` stays in the union as a deprecated alias
+	 * (adapter-set only, never returned by core). */
 	hasUniversalLoad: 'sync' | 'async' | false
-	/** Per-route SSR flag for Hand: `export const ssr = false` in the
-	 * sibling `.ts` (or wrapper `.ts`) opts the route out — Hand serves
-	 * the SPA shell (§4 ssr=false-lite). Absent = SSR on. */
+	/** @deprecated adapter-owned. `export const ssr = false` is read by
+	 * `@swelte/ssr-qjs` only. Core always reports `true`; without the
+	 * adapter it has no effect — there is nothing to opt out of. */
 	ssr: boolean
 	/** Per-route chunk hint: `export const chunk = 'eager' | 'lazy'` in the
 	 * sibling `.ts` (leaf or `+route.ts` wrapper). `'eager'` pins the file
@@ -267,6 +267,14 @@ export interface SweltePluginHarness {
 	shutdown?: string
 	beforeRequest?: string
 	protect?: string[]
+	/** Replace whole template fns by name: `{ 'swelte_ssr_enabled': '...' }`.
+	 *  Core emits SPA-only stubs under `// [swelte] patch:<name>` anchors;
+	 *  the adapter (e.g. `@swelte/ssr-qjs`) overrides them here. Core never
+	 *  reads `SWELTE_SSR*` itself — the adapter's patch owns the env check.
+	 *  A patch body may prepend extra top-level helpers (e.g. the sidecar
+	 *  envelope parser) before the `fn <name>(...)` replacement — the patcher
+	 *  keeps everything up to the replaced fn. */
+	patch?: Record<string, string>
 }
 
 /** Outcome of resolving the configured plugins for one generate/CLI run:

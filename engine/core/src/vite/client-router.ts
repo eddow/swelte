@@ -57,7 +57,6 @@ export function emitClientRouter(input: ClientRouterInput): ClientRouterOutput {
 	const svelteOnly: { route: string; mod: string; wrappers: string[] }[] = []
 	let svelteEntriesForChunk: SvelteRouteEntry[] = []
 	const layoutByMod = new Map<string, false | true | string>()
-	const csrByMod = new Map<string, boolean>()
 	// Layout composition (`export const layout` in the sibling `.ts`):
 	// `false` mounts the page bare; `'dir'` keeps wrappers at-or-above the
 	// named ancestor dir; `true`/absent keeps the full chain. Shared by
@@ -80,7 +79,6 @@ export function emitClientRouter(input: ClientRouterInput): ClientRouterOutput {
 		svelteEntriesForChunk = svelteEntries
 		for (const e of svelteEntries) {
 			if (e.layout !== null) layoutByMod.set(e.svelte.replace(/\.svelte$/, ''), e.layout)
-			if (typeof e.csr === 'boolean') csrByMod.set(e.svelte.replace(/\.svelte$/, ''), e.csr)
 		}
 		const dispMods = new Set(dispatched.map((d) => d.mod))
 		for (const e of svelteEntries) {
@@ -274,13 +272,15 @@ function matchSegs(pattern, pathname) {
 export const ROUTES = [
 `)
 	for (const e of entries) {
-		const noCsr = csrByMod.get(e.mod) === false
-		const csrFlag = noCsr ? ', csr: false' : ''
+		// Core is SSR/csr-blind: no `csr: false` leaves emitted. The SSR
+		// adapter (`@swelte/ssr-qjs` `ssrPlugin`) refines routes via the
+		// `SweltePluginHarness.patch` + `emitServerGen` hooks; SPA-only
+		// core mounts every route.
 		const metadata = `, mod: ${JSON.stringify(e.mod)}, wrapperMods: ${JSON.stringify(e.wrappers)}, id: ${JSON.stringify(`/${e.mod.replace(/(^|\/)\+page$/, '').replace(/\/$/, '')}`)}`
 		if (!lazy) {
 			const wraps = e.wrappers.map((w) => sym(w, '_Wrap')).join(', ')
 			o.push(
-				`\t{ path: ${JSON.stringify(e.route)}, page: ${sym(e.mod, '_Page')}, wrappers: [${wraps}], hasLoad: ${loadMods.has(e.mod) || e.wrappers.some((w) => loadMods.has(w)) ? 'true' : 'false'}${csrFlag}${metadata} },`
+				`\t{ path: ${JSON.stringify(e.route)}, page: ${sym(e.mod, '_Page')}, wrappers: [${wraps}], hasLoad: ${loadMods.has(e.mod) || e.wrappers.some((w) => loadMods.has(w)) ? 'true' : 'false'}${metadata} },`
 			)
 		} else {
 			// Lazy: resolve members through their chunk loaders, cache in
@@ -288,7 +288,7 @@ export const ROUTES = [
 			const wraps = e.wrappers.map((w) => loaderSym(w)).join(', ')
 			const mods = [e.mod, ...e.wrappers].map((m) => JSON.stringify(m)).join(', ')
 			o.push(
-				`\t{ path: ${JSON.stringify(e.route)}, page: ${loaderSym(e.mod)}, wrappers: [${wraps}], chunkMods: [${mods}], hasLoad: ${loadMods.has(e.mod) || e.wrappers.some((w) => loadMods.has(w)) ? 'true' : 'false'}${csrFlag}${metadata} },`
+				`\t{ path: ${JSON.stringify(e.route)}, page: ${loaderSym(e.mod)}, wrappers: [${wraps}], chunkMods: [${mods}], hasLoad: ${loadMods.has(e.mod) || e.wrappers.some((w) => loadMods.has(w)) ? 'true' : 'false'}${metadata} },`
 			)
 		}
 	}
@@ -430,8 +430,6 @@ export async function mountSwelteRoute(target, pathname, errorProps = undefined)
 	for (const r of ROUTES) {
 		const params = matchSegs(r.path, path)
 		if (!params) continue
-		// csr=false: SSR HTML only — client mount is a no-op (server HTML stays).
-		if (r.csr === false) return { params, path: r.path }
 		const __rc = await __swelteResolveRoute(r)
 		const __page = __rc.page
 		const __wraps = __rc.wrappers
@@ -498,6 +496,19 @@ export async function mountSwelteRoute(target, pathname, errorProps = undefined)
 	if (__renderError(target, pathname, errorProps ?? { status: 404, message: 'not found' }, errorProps)) return { params: {}, path: null }
 	throw new Error('swelte: no route for ' + pathname)
 	} catch (failure) {
+		// Surface the original failure: with a +error.svelte present
+		// __renderError() succeeds and failure would otherwise vanish
+		// (only a generic 500 render failed reaches the boundary).
+		// Props stay sanitized; the real error + route go to the console.
+		try {
+			console.error('[swelte] render failed', {
+				route: pathname,
+				failure,
+				stack: failure && failure.stack !== undefined ? failure.stack : undefined,
+			})
+		} catch {
+			/* logging must never throw */
+		}
 		const error = { status: 500, message: 'render failed' }
 		__teardownMounted()
 		target.textContent = ''
@@ -531,8 +542,6 @@ export async function hydrateSwelteRoute(target, pathname, errorProps = undefine
 		for (const r of ROUTES) {
 			const params = matchSegs(r.path, path)
 			if (!params) continue
-			// csr=false: SSR HTML only - hydration is a deliberate no-op (server HTML stays).
-			if (r.csr === false) return { params, path: r.path, hydrated: false }
 			errorProps = await __prepareData(r, errorProps, params, pathname)
 			__levelProps = []
 			__publish(r, errorProps, pathname, params)
@@ -567,6 +576,15 @@ export async function hydrateSwelteRoute(target, pathname, errorProps = undefine
 			return { params: {}, path: null, hydrated: true }
 		}
 	} catch (error) {
+		try {
+			console.error('[swelte] hydration failed, falling back to mount', {
+				route: pathname,
+				error,
+				stack: error && error.stack !== undefined ? error.stack : undefined,
+			})
+		} catch {
+			/* logging must never throw */
+		}
 		globalThis.dispatchEvent?.(new CustomEvent('swelte:hydration-fallback', { detail: { pathname, error } }))
 		if (globalThis.__swelteStrictHydration) throw error
 	}

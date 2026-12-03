@@ -85,6 +85,12 @@ pub:
 fn swelte_report(event SwelteReport) {
 	_ = event
 	// [swelte] report-hook
+	// Default: stderr on errors (core-owned diagnostics — the original
+	// `failure` must never vanish silently). The user's @[report] body
+	// (above) runs first; this stays as the always-on floor.
+	if event.status >= 500 {
+		eprintln('[swelte:report] phase=${event.phase} status=${event.status} path=${event.path} request_id=${event.request_id} message=${event.message}')
+	}
 }
 
 fn swelte_request_report(ctx &Ctx, phase string, status int, message string) {
@@ -1227,16 +1233,22 @@ struct SwelteSseJob {
 	subscriptions &SwelteSubscriptions
 }
 
-// §SSR: engine hook. Core ships the sidecar proxy (SWELTE_SSR_URL);
-// the QJS prod embed replaces this file's other half at generate() time:
-// when routes/swelte_qjs_bridge.v exists (adapter build), SWELTE_SSR=1
-// routes here first (embedded QuickJS, no sidecar), else the URL proxy.
-// Default (neither): not-ok → Hand's SPA/static fallback.
+// §SSR: adapter-owned. Core is SSR-blind (SWELTE_SSR=0 always): these
+// stubs keep the SPA-only binary compiling and serving shell + API.
+// The SSR adapter (`@swelte/ssr-qjs`) overrides them via the
+// `SweltePluginHarness.patch` hook (`// [swelte] patch:<name>` anchors)
+// with the real env-gated behavior (`SWELTE_SSR` / `SWELTE_SSR_URL`).
+// Core never reads `SWELTE_SSR*` itself.
+// [swelte] patch:swelte_ssr_strict
+// Core SSR-blind: always false. The adapter overrides via
+// `SweltePluginHarness.patch` (`patch:swelte_ssr_strict`).
+fn swelte_ssr_strict() bool {
+	return false
+}
+
+// [swelte] patch:swelte_ssr_enabled
 fn swelte_ssr_enabled() bool {
-	if os.getenv_opt('SWELTE_SSR') or { '' } == '1' {
-		return true
-	}
-	return (os.getenv_opt('SWELTE_SSR_URL') or { '' }).len > 0
+	return false
 }
 
 fn swelte_render_page(route string, props_json string) (string, bool) {
@@ -1244,39 +1256,14 @@ fn swelte_render_page(route string, props_json string) (string, bool) {
 	return html, ok
 }
 
+// [swelte] patch:swelte_render_detailed
 fn swelte_render_detailed(route string, props_json string) (string, bool, string) {
-	// Embedded QJS first (prod): the adapter's bridge (routes module)
-	// compiles in when `swelte build` ran with @swelte/ssr-qjs; core-only
-	// builds compile against generate()'s stub (same symbol, returns
-	// not-ok — SWELTE_SSR=1 without a bridge falls through to the proxy).
-	// So: SWELTE_SSR=1 → embedded; else URL proxy; else not-ok.
-	// The embedded bridge returns head+BODY joined by the
-	// `<!--ssr-head-body-->` marker (or body alone when no <svelte:head>);
-	// the sidecar returns the {html, head} envelope. Both split below.
-	if os.getenv_opt('SWELTE_SSR') or { '' } == '1' {
-		return routes.swelte_qjs_render_detailed(route, props_json)
-	}
-	url := os.getenv_opt('SWELTE_SSR_URL') or { '' }
-	if url == '' {
-		_ = route
-		_ = props_json
-		return '', false, 'renderer unavailable'
-	}
-	// Dev sidecar (node): POST { route, props } -> { html, head }.
-	// Any failure (down, timeout, 5xx) → not-ok → SPA/static fallback.
-	body := '{"route":' + swelte_json_str(route) + ',"props":' + props_json + '}'
-	mut resp := http.post_json(url, body) or { return '', false, 'sidecar unavailable' }
-	if resp.status_code != 200 {
-		return '', false, 'sidecar failed'
-	}
-	// Envelope: {"html":"...","head":"..."}. Both flow into the shell via
-	// the ssr-body / ssr-head placeholder fill below.
-	html := swelte_json_field(resp.body, 'html')
-	if html == '' {
-		return '', false, 'sidecar returned empty HTML'
-	}
-	head := swelte_json_field(resp.body, 'head')
-	return head + '<!--ssr-head-body-->' + html, true, ''
+	// Core SSR-blind stub: always not-ok → Hand serves the SPA shell + API.
+	// The adapter's `patch:swelte_render_detailed` replaces this whole fn
+	// (embedded QJS + sidecar proxy). Core never reads SWELTE_SSR* itself.
+	_ = route
+	_ = props_json
+	return '', false, 'renderer unavailable'
 }
 
 // Split the bridge/sidecar `head + marker + body` form into the
@@ -1300,38 +1287,7 @@ fn swelte_page_head_split(s string) string {
 	return s[..idx]
 }
 
-// Minimal JSON string-field extractor (flat envelope only — the sidecar
-// contract is fixed: {"html":..,"head":..} or {"error":..}).
-fn swelte_json_field(body string, key string) string {
-	needle := '"' + key + '":"'
-	start := body.index(needle) or { return '' }
-	mut i := start + needle.len
-	mut out := ''
-	for i < body.len {
-		c := body[i]
-		if c == `\\` && i + 1 < body.len {
-			n := body[i + 1]
-			if n == `"` {
-				out += '"'
-			} else if n == `n` {
-				out += '\n'
-			} else if n == `\\` {
-				out += '\\'
-			} else {
-				out += n.ascii_str()
-			}
-			i += 2
-			continue
-		}
-		if c == `"` {
-			break
-		}
-		out += c.ascii_str()
-		i++
-	}
-	return out
-}
-
+// Sidecar envelope parsing (`swelte_json_field`) is adapter-owned: `@swelte/ssr-qjs` prepends the helper with its `patch:swelte_render_detailed`.
 fn swelte_json_str(s string) string {
 	mut out := '"'
 	for c in s.bytes() {
@@ -1473,7 +1429,7 @@ fn swelte_serve_page_form(mut ctx Ctx, path string, query map[string]string, hea
 				swelte_request_report(&ctx, 'ssr-error', 500, if detail == '' { 'render failed' } else { detail })
 				eprintln('[swelte:ssr] route=' + path + ' reason=render-error')
 				ctx.res.set_status(.internal_server_error)
-				if (os.getenv_opt('SWELTE_SSR_STRICT') or { '' }) == '1' { return ctx.send_response_to_client('text/plain', 'swelte: expected SSR render failed') }
+				if swelte_ssr_strict() { return ctx.send_response_to_client('text/plain', 'swelte: expected SSR render failed') }
 				mut failure := json2.decode[map[string]json2.Any](payload) or { map[string]json2.Any{} }
 				failure['status'] = json2.Any(500)
 				failure['error'] = json2.Any({'status': json2.Any(500), 'message': json2.Any('render failed')})
@@ -1483,8 +1439,11 @@ fn swelte_serve_page_form(mut ctx Ctx, path string, query map[string]string, hea
 			}
 			shell = swelte_fill_ssr(shell, head, body)
 		} else {
+			// Core SSR-blind: renderer unavailable (stub always not-ok).
+			// The detail reaches the default report hook (stderr when
+			// status>=500) — the original failure never vanishes silently.
 			swelte_request_report(&ctx, 'ssr-error', 500, if detail == '' { 'renderer unavailable or budget exceeded' } else { detail })
-			if (os.getenv_opt('SWELTE_SSR_STRICT') or { '' }) == '1' {
+			if swelte_ssr_strict() {
 				ctx.res.set_status(.internal_server_error)
 				return ctx.send_response_to_client('text/plain', 'swelte: expected SSR render failed')
 			}

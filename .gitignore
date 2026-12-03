@@ -17,3 +17,4 @@ tmp/
 .env*
 !.env.example
 /examples/shell/test-results/
+openspec/changes/archive

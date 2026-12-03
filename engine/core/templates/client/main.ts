@@ -7,11 +7,15 @@
 // stays clean without `allowImportingTsExtensions`.
 // Route through `.swelte/routes.js` so +route.svelte wrappers nest
 // automatically (no manual import in +page.svelte).
-// SSR: hydrate when Hand filled the SSR body marker, else mount the SPA shell.
-// Then boot the §1.4 client router (goto/preloadData/pushState + guards).
+// SPA-only core: mount the shell, then boot the §1.4 client router
+// (goto/preloadData/pushState + guards). The SSR adapter (`@swelte/ssr-qjs`)
+// owns hydration: it patches this entry (via its Vite `transformIndexHtml` /
+// entry hook) to hydrate when the SSR body marker is present. Core never
+// hydrates — `hydrateSwelteRoute` stays exported from routes.js for the
+// adapter, but core boots mount-only.
 // The SDK bridge (`globalThis.__swelteRouterSdk`) is wired by the app
-// bundle; the side-effect SDK import ensures it exists before hydration.
-import { hydrateSwelteRoute, mountSwelteRoute, initSwelteRouter, preloadData, setError } from './routes.js'
+// bundle; the side-effect SDK import ensures it exists before mount.
+import { mountSwelteRoute, initSwelteRouter, preloadData, setError } from './routes.js'
 import '@swelte/core'
 
 const target = document.getElementById('app')!
@@ -27,11 +31,7 @@ async function __swelteBoot() {
 	} else {
 		initial = (await preloadData(url))?.data ?? undefined
 	}
-	if (target.dataset.swelteSsr === '1' || target.childNodes.length > 0) {
-		await hydrateSwelteRoute(target, url, initial)
-	} else {
-		await mountSwelteRoute(target, url, initial)
-	}
+	await mountSwelteRoute(target, url, initial)
 	initSwelteRouter(target)
 }
 __swelteBoot().catch((e) => {

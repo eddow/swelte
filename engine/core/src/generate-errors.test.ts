@@ -325,13 +325,16 @@ describe('generate() validation errors (tmp scaffold, no V binary)', () => {
 		assert.ok(gen.includes('SwelteLoadResult{ status: st,'), gen.slice(0, 6000))
 	})
 
-	it('P1 items 6+12: server_gen emits swelte_no_csr + swelte_route_limits', async () => {
+	it('P1 items 6+12: server_gen emits always-false ssr/csr stubs + swelte_route_limits', async () => {
+		// Core SSR/csr-blind: per-route opt-outs are adapter-owned
+		// (@swelte/ssr-qjs re-adds them via `emitServerGen` hook). Core
+		// emits always-false stubs (nothing to opt out of).
 		const { emitServerGen } = await import('./vite/server-gen.js')
 		const gen = emitServerGen(
 			[{ route: '/plain', mod: 'plain', prefix: 'r_' }],
 			new Set(),
 			new Map(),
-			[],
+			['/plain'],
 			['/plain'],
 			[
 				{
@@ -341,7 +344,9 @@ describe('generate() validation errors (tmp scaffold, no V binary)', () => {
 			]
 		)
 		assert.ok(gen.includes('pub fn swelte_no_csr(path string) bool {'), gen.slice(0, 2000))
-		assert.ok(gen.includes('if norm_path == "/plain" { return true }'))
+		assert.ok(gen.includes('pub fn swelte_no_ssr(path string) bool {'))
+		// Deprecated params ignored: core stubs stay always-false.
+		assert.ok(!gen.includes('if norm_path == "/plain" { return true }'))
 		assert.ok(gen.includes('pub struct SwelteRouteLimits {'))
 		assert.ok(
 			gen.includes(

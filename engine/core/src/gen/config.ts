@@ -459,6 +459,45 @@ export function templatesDir(fromUrl: string): string {
  *  host/path in before_request, `@[error]` sanitizes error messages)
  *  plus plugin harness fragments (`fragments`, e.g. Plus cron spawn loops).
  *  Absent hooks → byte-identical skeleton. */
+// Apply whole-fn adapter patches (`SweltePluginHarness.patch`):
+// `// [swelte] patch:<name>` anchor + the following `fn <name>(...) { ... }`
+// (brace-balanced) is replaced by the adapter body. Core is SSR-blind:
+// adapters (e.g. `@swelte/ssr-qjs`) override `swelte_ssr_enabled` and
+// `swelte_render_detailed`; core never reads `SWELTE_SSR*` itself.
+// The body may prepend helpers before the `fn <name>(` line (e.g. the
+// sidecar envelope parser) — everything from the anchor comment through
+// the replaced fn's closing brace is swapped for the body.
+function applyHarnessPatches(src: string, patch?: Record<string, string>): string {
+	if (!patch) return src
+	for (const [name, body] of Object.entries(patch)) {
+		const anchor = `// [swelte] patch:${name}`
+		const at = src.indexOf(anchor)
+		if (at < 0) {
+			src += `\n// [swelte] patch anchor missing for '${name}' — harness template changed.\n`
+			continue
+		}
+		const fnAt = src.indexOf(`fn ${name}(`, at)
+		if (fnAt < 0) {
+			src += `\n// [swelte] patch fn missing for '${name}' — harness template changed.\n`
+			continue
+		}
+		const openAt = src.indexOf('{', fnAt)
+		if (openAt < 0) continue
+		let depth = 0
+		let i = openAt
+		for (; i < src.length; i++) {
+			if (src[i] === '{') depth++
+			else if (src[i] === '}') {
+				depth--
+				if (depth === 0) break
+			}
+		}
+		const inject = body.endsWith('\n') ? body.slice(0, -1) : body
+		src = `${src.slice(0, at)}${inject}\n${src.slice(i + 1)}`
+	}
+	return src
+}
+
 export function renderHarness(
 	_config: Required<SwelteOptions>,
 	fromUrl: string,
@@ -473,7 +512,7 @@ export function renderHarness(
 		 *  hub module so `swelte_sse_produce` can own subscriptions. */
 		roomSse?: boolean
 	},
-	fragments?: { imports?: string; main?: string; mainInner?: string; shutdown?: string }[]
+	fragments?: { imports?: string; main?: string; mainInner?: string; shutdown?: string; patch?: Record<string, string> }[]
 ): string {
 	const file = join(templatesDir(fromUrl), 'harness', 'server.v')
 	let src = readFileSync(file, 'utf8')
@@ -481,6 +520,10 @@ export function renderHarness(
 		'@SWELTE_HARNESS_DIR@',
 		dirname(file).replaceAll('\\', '/').replaceAll('"', '\\"')
 	)
+	// Adapter whole-fn overrides first (e.g. ssr-qjs `swelte_ssr_enabled` /
+	// `swelte_render_detailed`); anchors live in the template, core stays
+	// SSR-blind.
+	for (const frag of fragments ?? []) src = applyHarnessPatches(src, frag.patch)
 	if (hooks?.shutdownBody !== undefined)
 		src = src.replace('\t// [swelte] shutdown-hook', hooks.shutdownBody)
 	if (hooks?.reportBody !== undefined)

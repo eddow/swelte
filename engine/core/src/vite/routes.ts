@@ -95,6 +95,12 @@ export function siblingLoadSource(tsAbs: string): string | null {
 	return null
 }
 
+/** Universal-load presence (core-owned, SSR-blind): `false` (absent or no
+ * `load` export) vs `'sync'` (has `load`). The old `'async'` split keyed on
+ * `export const ssr = false`, which is adapter-owned now — core reports
+ * presence only; `@swelte/ssr-qjs` refines sync/async via its own reader.
+ * Kept `'async'` in the return union as a deprecated alias (never returned
+ * by core anymore) so existing type imports keep compiling. */
 export function universalLoadKind(tsAbs: string): 'sync' | 'async' | false {
 	const found = siblingLoadSource(tsAbs)
 	if (!found) return false
@@ -105,8 +111,6 @@ export function universalLoadKind(tsAbs: string): 'sync' | 'async' | false {
 		return false
 	}
 	if (!/\bexport\s+(async\s+)?function\s+load\b|\bexport\s+const\s+load\b/.test(src)) return false
-	const m = /export\s+const\s+ssr\s*=\s*(true|false)/.exec(src)
-	if (m && m[1] === 'false') return 'async'
 	return 'sync'
 }
 
@@ -180,15 +184,17 @@ export function siblingSrc(tsAbs: string): { src: string; file: string } | null 
 	}
 }
 
-/** Per-route SSR flag from a sibling source: `export const ssr = false` opts out. */
-export function readSsrFlag(src: string): boolean {
-	return !/export\s+const\s+ssr\s*=\s*false/.test(src)
+/** Core is SSR/csr-blind: `export const ssr/csr` are adapter-owned
+ * (`@swelte/ssr-qjs` reads them via its `ssrPlugin`). Without the adapter
+ * they have no effect — there is nothing to opt out of. Kept as deprecated
+ * aliases so existing imports keep compiling; new code must not use them. */
+export function readSsrFlag(_src: string): boolean {
+	return true
 }
 
-/** Per-route csr flag: `export const csr = false` renders SSR HTML only
- * (no client JS mount/hydrate for that leaf). Default `true`. */
-export function readCsrFlag(src: string): boolean {
-	return !/export\s+const\s+csr\s*=\s*false/.test(src)
+/** @deprecated adapter-owned (`@swelte/ssr-qjs`). Core ignores `csr`. */
+export function readCsrFlag(_src: string): boolean {
+	return true
 }
 
 /** Match `export const layout = <value>` (optional `: T` annotation
@@ -447,8 +453,9 @@ export function collectSvelteManifest(
 				kind: 'wrapper',
 				hasData: vMods.has(mod),
 				hasUniversalLoad: universalLoadKind(f.replace(/\.svelte$/, '.ts')),
-				ssr: sib ? readSsrFlag(sib.src) : true,
-				csr: sib ? readCsrFlag(sib.src) : true,
+				// Core SSR/csr-blind: adapter-owned flags, always true here.
+				ssr: true,
+				csr: true,
 				limits: sib
 					? assertLimitsHint(`${routesDir}/${relPosixTop(routesAbs, sib.file)}`, sib.src)
 					: null,
@@ -512,14 +519,10 @@ export function collectSvelteManifest(
 			),
 			hasData: vMods.has(mod),
 			hasUniversalLoad: universalLoadKind(f.replace(/\.svelte$/, '.ts')),
-			ssr: (() => {
-				const sib = siblingSrc(f.replace(/\.svelte$/, '.ts'))
-				return sib ? readSsrFlag(sib.src) : true
-			})(),
-			csr: (() => {
-				const sib = siblingSrc(f.replace(/\.svelte$/, '.ts'))
-				return sib ? readCsrFlag(sib.src) : true
-			})(),
+			// Core SSR/csr-blind: adapter-owned flags, always true here
+			// (the SSR adapter refines them via its own readers).
+			ssr: true,
+			csr: true,
 			limits: (() => {
 				const sib = siblingSrc(f.replace(/\.svelte$/, '.ts'))
 				if (!sib) return null

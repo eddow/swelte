@@ -119,8 +119,8 @@ export function renderDockerfile(opts: {
 				: `# Vercel project settings (dashboard → project → Settings):\n#   Dockerfile Path: ${dockerfile}  (default when only one Dockerfile.* exists)\n#\n`
 			: ''
 	const ssrNote = ssr
-		? `# - SSR is embedded QuickJS: SWELTE_SSR=1 reads ${distDir}/ssr/render.js in-process.\n`
-		: `# - SPA-only (no @swelte/ssr-qjs): SWELTE_SSR unset, binary serves ${distDir}/ + API.\n`
+		? `# - SSR is adapter-owned: @swelte/ssr-qjs reads ${distDir}/ssr/render.js in-process (SWELTE_SSR=1 set by the adapter path).\n`
+		: `# - SPA-only (core SSR-blind): SWELTE_SSR unset, binary serves ${distDir}/ + API.\n`
 	const ctxNote =
 		target === 'vercel'
 			? `# - \`${distDir}/\` is gitignored but MUST be in the upload context: \`.vercelignore\`\n#   allowlists it explicitly (Vercel excludes gitignored output by default).\n`

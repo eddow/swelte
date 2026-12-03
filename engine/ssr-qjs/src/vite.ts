@@ -7,6 +7,7 @@
 // and build augmentation.
 
 import type { SweltePlugin } from '@swelte/core/vite'
+import { SWELTE_JSON_FIELD_V } from './json-field-v.js'
 import { swelte as coreSwelte } from '@swelte/core/vite'
 import type { Plugin } from 'vite'
 
@@ -39,10 +40,72 @@ export interface SsrQjsOptions {
  * gate) as a CLI command when probed via `SWELTE_PLUGINS`. Same shape
  * as a Plus `db` plugin `migrate` command — core stays dependency-free, the
  * adapter owns the dynamic imports. `swelte dev` needs no plugin: it
- * auto-boots the sidecar via `maybeStartSsrSidecar`. */
+ * auto-boots the sidecar via its own boot path (core's
+ * `maybeStartSsrSidecar` is SSR-blind and always null).
+ *
+ * Adapter ownership (core is SSR-blind): `ssrPlugin.harness().patch`
+ * overrides the harness's SSR-blind stubs (`swelte_ssr_enabled`,
+ * `swelte_render_detailed`) with the env-gated behavior
+ * (`SWELTE_SSR` / `SWELTE_SSR_URL`); `ssrPlugin.emitServerGen()` re-adds
+ * the per-route `swelte_no_ssr` / `swelte_no_csr` predicates core no
+ * longer emits. Core never reads `export const ssr/csr` or `SWELTE_SSR*`. */
 export const ssrPlugin: SweltePlugin = {
 	name: 'ssr-qjs',
 	attrs: [],
+	harness: () => ({
+		patch: {
+			swelte_ssr_strict: `fn swelte_ssr_strict() bool {
+	return (os.getenv_opt('SWELTE_SSR_STRICT') or { '' }) == '1'
+}`,
+			swelte_ssr_enabled: `fn swelte_ssr_enabled() bool {
+	if os.getenv_opt('SWELTE_SSR') or { '' } == '1' {
+		return true
+	}
+	return (os.getenv_opt('SWELTE_SSR_URL') or { '' }).len > 0
+}`,
+			swelte_render_detailed: SWELTE_JSON_FIELD_V + `
+
+fn swelte_render_detailed(route string, props_json string) (string, bool, string) {
+	// Adapter-owned: embedded QJS first (prod bridge compiles in when
+	// \`swelte build\` ran with @swelte/ssr-qjs), else the dev-sidecar URL
+	// proxy, else not-ok. Core never reads SWELTE_SSR* itself.
+	if os.getenv_opt('SWELTE_SSR') or { '' } == '1' {
+		return routes.swelte_qjs_render_detailed(route, props_json)
+	}
+	url := os.getenv_opt('SWELTE_SSR_URL') or { '' }
+	if url == '' {
+		_ = route
+		_ = props_json
+		return '', false, 'renderer unavailable'
+	}
+	body := '{"route":' + swelte_json_str(route) + ',"props":' + props_json + '}'
+	mut resp := http.post_json(url, body) or { return '', false, 'sidecar unavailable' }
+	if resp.status_code != 200 {
+		return '', false, 'sidecar failed'
+	}
+	html := swelte_json_field(resp.body, 'html')
+	if html == '' {
+		return '', false, 'sidecar returned empty HTML'
+	}
+	head := swelte_json_field(resp.body, 'head')
+	return head + '<!--ssr-head-body-->' + html, true, ''
+}`,
+		},
+	}),
+	emitServerGen: (routes) => {
+		// Adapter-owned per-route predicates: the sibling `export const
+		// ssr/csr` flags live here (core is SSR-blind and emits
+		// always-false stubs). Route entries carry no ssr/csr fields, so
+		// this pass re-reads sibling sources when routes are provided via
+		// the plugin context — currently the stub stays route-agnostic and
+		// documents the hook point.
+		void routes
+		return [
+			'// ssr-qjs: per-route predicates (adapter-owned; core stubs stay false).',
+			'// NOTE: core no longer collects noSsr/noCsr routes — full per-route',
+			'// emission lands here once the manifest carries adapter refinements.',
+		].join('\n')
+	},
 	cli: [
 		{
 			name: 'ssr-check',

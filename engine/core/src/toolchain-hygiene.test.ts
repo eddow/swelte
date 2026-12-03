@@ -210,7 +210,7 @@ describe('shared QJS link matrix (SSR and/or agent bridge)', () => {
 		}
 	})
 
-	it('SSR-only and agent-only each link; stub bridge never counts', () => {
+	it('SSR-only and agent-only each link; non-global bridge never counts', () => {
 		for (const shape of ['ssr', 'agent'] as const) {
 			const gen = mkGen()
 			try {
@@ -219,7 +219,7 @@ describe('shared QJS link matrix (SSR and/or agent bridge)', () => {
 						? join(gen, 'routes', 'swelte_qjs_bridge.v')
 						: join(gen, 'agent', 'agent_bridge.v')
 				mkdirSync(join(gen, shape === 'ssr' ? 'routes' : 'agent'), { recursive: true })
-				// Stub first: core's no-op must never trigger the QJS link.
+				// No `__global`: an adapter-less file must never trigger the QJS link.
 				writeFileSync(file, stubBridge)
 				assert.deepEqual(needsQjsLink(gen), [])
 				assert.equal(hasRealBridge(gen), false)
@@ -274,7 +274,7 @@ describe('shared QJS link matrix (SSR and/or agent bridge)', () => {
 			assert.equal(existsSync(join(gen, 'routes', 'swelte_qjs_bridge.v')), false)
 			assert.equal(existsSync(join(gen, 'agent', 'agent_bridge.v')), false)
 			assert.deepEqual(needsQjsLink(gen), [])
-			// Healing is idempotent: nothing dangling → false, stub kept.
+			// Healing is idempotent: nothing dangling → false, file kept.
 			mkdirSync(join(gen, 'routes'), { recursive: true })
 			writeFileSync(join(gen, 'routes', 'swelte_qjs_bridge.v'), stubBridge)
 			assert.equal(healDanglingBridge(gen), false)

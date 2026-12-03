@@ -68,10 +68,11 @@ describe('collectSvelteManifest (tmp routes)', () => {
 		assert.equal(by('admin/+page.svelte')?.hasUniversalLoad, 'sync')
 		assert.equal(by('dash.svelte')?.hasUniversalLoad, 'sync')
 		assert.equal(by('bare.svelte')?.hasUniversalLoad, false)
-		assert.equal(by('nojs.svelte')?.hasUniversalLoad, 'async')
-		// ssr flag: false only when opted out; wrappers inherit the same read.
+		assert.equal(by('nojs.svelte')?.hasUniversalLoad, 'sync')
+		// Core SSR/csr-blind: flags inert without the adapter.
 		assert.equal(by('admin/+page.svelte')?.ssr, true)
-		assert.equal(by('nojs.svelte')?.ssr, false)
+		assert.equal(by('nojs.svelte')?.ssr, true)
+		assert.equal(by('nojs.svelte')?.csr, true)
 	})
 
 	it('collects nested boundaries without turning them into page routes', () => {
@@ -128,8 +129,8 @@ describe('collectSvelteManifest (tmp routes)', () => {
 		const by = (svelte: string) => entries.find((e: SvelteRouteEntry) => e.svelte === svelte)
 		assert.equal(by('router/+page.svelte')?.hasUniversalLoad, 'sync')
 		assert.equal(by('router/+page.svelte')?.ssr, true)
-		assert.equal(by('live/+page.svelte')?.hasUniversalLoad, 'async')
-		assert.equal(by('live/+page.svelte')?.ssr, false)
+		assert.equal(by('live/+page.svelte')?.hasUniversalLoad, 'sync')
+		assert.equal(by('live/+page.svelte')?.ssr, true)
 		assert.ok(siblingLoadSource(join(routesAbs, 'router', '+page.ts'))?.endsWith('+page.js'))
 		assert.equal(universalLoadKind(join(routesAbs, 'router', '+page.ts')), 'sync')
 	})
@@ -387,7 +388,8 @@ describe('collectSvelteManifest (tmp routes)', () => {
 		})
 		const { entries } = collectSvelteManifest(routesAbs, 'src/routes', new Set())
 		const by = (svelte: string) => entries.find((e: SvelteRouteEntry) => e.svelte === svelte)
-		assert.equal(by('plain.svelte')?.csr, false)
+		// Core csr-blind: adapter-owned flag inert without @swelte/ssr-qjs.
+		assert.equal(by('plain.svelte')?.csr, true)
 		assert.equal(by('limited.svelte')?.csr, true)
 		assert.deepEqual(by('limited.svelte')?.limits, {
 			rate: 10,

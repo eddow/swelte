@@ -70,11 +70,13 @@ export function loadDotenv(root: string): Record<string, string> {
 	return loaded
 }
 
-/** Whether the V compile needs `-enable-globals`: the QJS bridge uses
- *  `__global`, and so do builtin/third-party V include modules (core's backend hub,
- *  the QJS bridge). Detected from the generate() outputs: a real bridge file
- *  (core's no-op stub does not count), or the plugin-modules marker.
- *  Missing marker (old generate) = bridge rule. `genAbs` is `.swelte/`. */
+/** Whether the V compile needs `-enable-globals`: an adapter/plugin bridge
+ *  uses `__global`, and so do builtin/third-party V include modules (core's
+ *  backend hub). Detected from the generate() outputs: a real bridge file
+ *  (adapter-emitted, contains `__global`), or the plugin-modules marker.
+ *  Missing marker (old generate) = bridge rule. `genAbs` is `.swelte/`.
+ *  Core itself emits no bridge (SSR-blind) — any real bridge is
+ *  adapter/plugin-owned. */
 export function needsGlobals(genAbs: string): boolean {
 	if (hasRealBridge(genAbs)) return true
 	try {
@@ -87,15 +89,15 @@ export function needsGlobals(genAbs: string): boolean {
 	return false
 }
 
-/** Whether `.swelte/` holds a REAL QJS bridge — adapter-emitted (contains
- *  `__global`) — as opposed to core's no-op stub or nothing. Two bridge
- *  shapes count: the SSR bridge (`routes/swelte_qjs_bridge.v`, render
- *  contract) and the PTC agent bridge (`agent/agent_bridge.v`, eval
- *  contract). Either one needs the real C compiler (only quickjs.c does)
- *  and its archives under `.swelte/qjs/` (engine `libqjs.a` plus the
- *  consumer's glue: SSR `libqjs_render.a`, agent `libqjs_agent.a`).
- *  Provider-only apps emit neither: native link, no QJS. Decides the
- *  `-cc` override.
+/** Whether `.swelte/` holds a REAL QJS bridge — adapter/plugin-emitted
+ *  (contains `__global`). Two bridge shapes count: the SSR bridge
+ *  (`routes/swelte_qjs_bridge.v`, render contract, `@swelte/ssr-qjs`-owned)
+ *  and the PTC agent bridge (`agent/agent_bridge.v`, eval contract). Either
+ *  one needs the real C compiler (only quickjs.c does) and its archives
+ *  under `.swelte/qjs/` (engine `libqjs.a` plus the consumer's glue: SSR
+ *  `libqjs_render.a`, agent `libqjs_agent.a`). Provider-only apps emit
+ *  neither: native link, no QJS. Decides the `-cc` override. Core itself
+ *  emits no bridge (SSR-blind).
  *
  *  Third-party native code (app `src/lib/backend/*.v` staging its own
  *  archives, e.g. a consumer-owned QuickJS glue) is invisible to this
@@ -107,8 +109,8 @@ export function hasRealBridge(genAbs: string): boolean {
 
 /** Which QJS consumer bridges exist in `.swelte/`: subset of
  *  `['ssr', 'agent']`. A bridge counts only when real (adapter/plugin
- *  emitted, contains `__global`) — core's no-op stub never counts.
- *  Provider-only apps get `[]`: native link, no QJS. */
+ *  emitted, contains `__global`). Provider-only apps get `[]`: native
+ *  link, no QJS. Core itself writes no bridge (SSR-blind). */
 export function needsQjsLink(genAbs: string): ('ssr' | 'agent')[] {
 	const out: ('ssr' | 'agent')[] = []
 	try {
@@ -128,10 +130,10 @@ export function needsQjsLink(genAbs: string): ('ssr' | 'agent')[] {
 
 /** Absolute `#flag`-linked archive paths every real bridge needs to link.
  *  Parsed from each bridge's `#flag <abs>@START_LIBS` lines. Empty when no
- *  real bridge exists (stub has no C deps) or when unreadable. Used to
- *  detect DANGLING bridges (a real bridge whose archive is missing — e.g.
- *  `.swelte/qjs/` cleaned without a rebuild) so dev/build can self-heal
- *  instead of dying in the linker.
+ *  real bridge exists or when unreadable. Used to detect DANGLING bridges
+ *  (a real bridge whose archive is missing — e.g. `.swelte/qjs/` cleaned
+ *  without a rebuild) so dev/build can self-heal instead of dying in the
+ *  linker.
  *
  *  Deduplicated: each archive path appears once no matter how many
  *  bridges link it (the engine archive is shared; each glue archive
@@ -282,11 +284,11 @@ export function linkNeedsNativeCC(genAbs: string): boolean {
 	return false
 }
 
-/** Delete a dangling bridge (real bridge whose linked archives are missing)
- *  so generate() rewrites the no-op stub. Returns true when a heal happened.
- *  Heals each dangling bridge independently (SSR + agent heal separately).
- *  Never touches a healthy bridge or the stub. Dev calls this before spawn;
- *  build is left strict (a missing archive there is a real build bug). */
+/** Delete a dangling bridge (real bridge whose linked archives are missing).
+ *  Returns true when a heal happened. Heals each dangling bridge
+ *  independently (SSR + agent heal separately). Never touches a healthy
+ *  bridge. Dev calls this before spawn; build is left strict (a missing
+ *  archive there is a real build bug). */
 export function healDanglingBridge(genAbs: string): boolean {
 	try {
 		const missing = bridgeLinkedArchives(genAbs).filter((a) => !existsSync(a))

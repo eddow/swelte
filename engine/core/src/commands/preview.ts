@@ -2,6 +2,7 @@
 // Serves dist/ + API on one port. No Vite involved.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+// join resolves the binary/dist paths below (core never probes for SSR bridges).
 import { join, resolve } from 'node:path'
 import { onSpawnError, requireFreePort, takePort, waitPort } from './dev.js'
 import type { Ctx } from './types.js'
@@ -38,25 +39,10 @@ export async function runPreview(ctx: Ctx): Promise<void> {
 	}
 	await requireFreePort(port)
 	ctx.log(`starting ${binary} on :${port} (dist/ + API, no Vite)`)
-	// Engine-agnostic: SWELTE_SSR_URL comes from the environment when the
-	// user (or an adapter wrapper) runs a renderer beside the binary.
-	// Core starts nothing — static/SPA/JSON when unset.
-	// Embedded QJS (prod): the adapter build compiles the bridge into the
-	// binary, but it only renders when SWELTE_SSR=1. `swelte build` smoke
-	// probes without it (bare curl, static/SPA assertions); `preview` is
-	// the human path (browser Accept) and must show SSR when the binary
-	// has it. Detect via the build artifact — never start an engine here.
-	let extra: Record<string, string> = {}
-	try {
-		if (!process.env.SWELTE_SSR && !process.env.SWELTE_SSR_URL) {
-			if (existsSync(join(root, '.swelte', 'routes', 'swelte_qjs_bridge.v'))) {
-				extra = { SWELTE_SSR: '1' }
-				ctx.log('SSR: embedded QJS (SWELTE_SSR=1, bridge present)')
-			}
-		}
-	} catch {
-		/* no .swelte/routes — plain static/SPA preview */
-	}
+	// Core SSR-blind (SPA-only): static/SPA/JSON. The SSR adapter
+	// (`@swelte/ssr-qjs`) owns the renderer env (`SWELTE_SSR*`) via its own
+	// wrapper — core starts nothing and injects nothing.
+	const extra: Record<string, string> = {}
 	let child: ChildProcess | null = spawn(binary, [], {
 		cwd: root,
 		env: {

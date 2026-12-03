@@ -1,6 +1,6 @@
 {
   "name": "@swelte/ssr-qjs",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Swelte SSR adapter: embedded QuickJS engine (default). Re-exports @swelte/core and adds build + runtime SSR.",
   "type": "module",
   "main": "./dist/index.js",

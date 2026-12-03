@@ -44,13 +44,14 @@ describe('dev port helpers (no real binds except port 0)', () => {
 		assert.ok(msgs.join(' ').includes('Vite'))
 	})
 
-	it('maybeStartSsrSidecar: --no-ssr skips without probing', async () => {
+	it('maybeStartSsrSidecar: SSR-blind stub, always null (adapter owns the sidecar)', async () => {
+		// Core never resolves `@swelte/ssr-qjs/*` and never reads SWELTE_SSR*.
 		const root = mkdtempSync(join(tmpdir(), 'swelte-no-ssr-'))
 		writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'x' }))
 		assert.equal(await maybeStartSsrSidecar(root, { ssr: false }, () => {}), null)
 	})
 
-	it('maybeStartSsrSidecar: explicit SWELTE_SSR_URL wins (external renderer)', async () => {
+	it('maybeStartSsrSidecar: explicit SWELTE_SSR_URL ignored by core (adapter-owned)', async () => {
 		const root = mkdtempSync(join(tmpdir(), 'swelte-env-ssr-'))
 		writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'x' }))
 		const prev = process.env.SWELTE_SSR_URL

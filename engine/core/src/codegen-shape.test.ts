@@ -688,7 +688,8 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		await generate(root)
 		const entry = readFileSync(join(root, '.swelte', 'entry-main.ts'), 'utf8')
 		assert.ok(entry.includes("from './routes.js'"), 'entry must route through routes.js')
-		assert.ok(entry.includes('hydrateSwelteRoute'), 'entry must hydrate SSR')
+		// Core SSR-blind: mount-only boot; hydration is adapter-owned.
+		assert.ok(!entry.includes('hydrateSwelteRoute(target'), 'core entry must not hydrate (adapter-owned)')
 		assert.ok(entry.includes('mountSwelteRoute'), 'entry must mount SPA shell')
 		assert.ok(entry.includes('initSwelteRouter'), 'entry must boot the client router')
 		// lib stub points at the dev per-module wasm url (prod bundle swaps in generateBundle)
@@ -876,7 +877,7 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		assert.ok(js.includes('__swelteRoutes'), 'router handle published for sdk goto()')
 	})
 
-	it('ssr=false sibling flags predicate per route', async () => {
+	it('ssr=false is adapter-owned: core SSR-blind (inert without @swelte/ssr-qjs)', async () => {
 		const root = scaffold()
 		mkdirSync(join(root, 'src', 'routes', 'nojs'), { recursive: true })
 		writeFileSync(join(root, 'src', 'routes', 'nojs', '+page.svelte'), '<h1>n</h1>')
@@ -886,13 +887,18 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		)
 		await generate(root)
 		const disp = readFileSync(join(root, '.swelte', 'routes', 'server_gen.v'), 'utf8')
-		assert.ok(disp.includes('/nojs'), 'no-ssr route registered in predicate')
+		// Core emits the always-false stub (SSR-blind: nothing to opt out of).
+		assert.ok(disp.includes('pub fn swelte_no_ssr('), 'no-ssr stub emitted')
+		const stubBody = disp.slice(disp.indexOf('pub fn swelte_no_ssr('))
+		assert.ok(!stubBody.slice(0, stubBody.indexOf('pub fn swelte_no_csr(')).includes('return true'), 'core collects no per-route opt-outs')
 		const mani = JSON.parse(readFileSync(join(root, '.swelte', 'ssr-manifest.json'), 'utf8'))
 		const nojs = (mani.routes as { route: string; ssr: boolean; hasUniversalLoad: unknown }[]).find(
 			(r) => r.route === '/nojs'
 		)
-		assert.equal(nojs?.ssr, false, 'manifest marks ssr=false')
-		assert.equal(nojs?.hasUniversalLoad, 'async', 'async load classified')
+		// Core reports ssr:true (inert) — the adapter refines via its own reader.
+		assert.equal(nojs?.ssr, true, 'core SSR-blind: ssr flag inert without adapter')
+		// Core reports load presence only (adapter refines sync/async).
+		assert.equal(nojs?.hasUniversalLoad, 'sync', 'core reports load presence only')
 	})
 
 	it('chunking modes: layout lazy by default, single static on opt-in', async () => {
@@ -920,15 +926,15 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		const single = readFileSync(join(root, '.swelte', 'routes.js'), 'utf8')
 		assert.ok(single.includes("from '../src/routes/"), 'single must statically import routes')
 		assert.ok(!single.includes('__swelteLoad_'), 'single must not emit lazy loaders')
-		// Async mount/hydrate is mode-independent: entry awaits either way.
+		// Async mount is mode-independent: entry awaits mount.
 		// No top-level await (es2020 build target) — boot is a called fn.
 		const entry = readFileSync(join(root, '.swelte', 'entry-main.ts'), 'utf8')
-		assert.ok(entry.includes('await hydrateSwelteRoute'), 'entry must await hydrate')
 		assert.ok(entry.includes('await mountSwelteRoute'), 'entry must await mount')
+		assert.ok(!entry.includes('hydrateSwelteRoute(target'), 'core entry stays mount-only (adapter owns hydrate)')
 		assert.ok(entry.includes('function __swelteBoot()'), 'boot must be a called fn')
 	})
 
-	it('P1 router: shallow state + preloadCode + link attrs + layout cut + csr', async () => {
+	it('P1 router: shallow state + preloadCode + link attrs + layout cut (csr adapter-owned)', async () => {
 		const root = scaffold()
 		mkdirSync(join(root, 'src', 'routes', 'admin', 'users'), { recursive: true })
 		writeFileSync(
@@ -952,9 +958,9 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		assert.ok(js.includes('data-sveltekit-preload-data'), 'hover preload honors data-sveltekit-*')
 		assert.ok(js.includes('data-sveltekit-reload'), 'click honors data-sveltekit-reload')
 		assert.ok(js.includes('data-sveltekit-noscroll'), 'noscroll honored')
-		// Layout-cut page mounts bare (no wrappers); plain leaf keeps its csr flag.
+		// Layout-cut page mounts bare (no wrappers); core is csr-blind (SPA mounts all).
 		assert.ok(js.includes('/admin/users'), 'layout-cut route present')
-		assert.ok(js.includes('csr: false'), 'csr=false leaf flagged')
+		assert.ok(!js.includes('csr: false'), 'core emits no csr flags (adapter-owned)')
 		const mani = JSON.parse(readFileSync(join(root, '.swelte', 'ssr-manifest.json'), 'utf8')) as {
 			routes: { route: string; svelte: string; kind: string; csr: boolean; layout: unknown }[]
 			wrappersByRoute: Record<string, string[]>
@@ -964,17 +970,17 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		assert.equal(bare?.layout, false, 'layout=false surfaced in the manifest')
 		assert.equal(bare?.csr, true, 'csr defaults true')
 		const plain = mani.routes.find((r) => r.route === '/plain')
-		assert.equal(plain?.csr, false, 'csr=false surfaced in the manifest')
-		// Layout cut honored in wrappersByRoute: bare page mounts with no wrappers,
-		// csr=false leaf still chains its wrapper for SSR composition.
+		// Core SSR/csr-blind: `export const csr = false` inert without adapter.
+		assert.equal(plain?.csr, true, 'core ignores csr without adapter')
+		// Layout cut honored in wrappersByRoute: bare page mounts with no wrappers.
 		assert.deepEqual(
 			mani.wrappersByRoute['./admin/users/+page.svelte'] ?? null,
 			null,
 			'layout-cut page has no wrapper chain'
 		)
 		assert.ok(!('./plain/+page.svelte' in mani.wrappersByRoute), 'root leaf has no wrapper chain')
-		// csr=false: hydrate is a deliberate no-op (SSR HTML stays).
-		assert.ok(js.includes('if (r.csr === false) return'), 'hydrate guards csr=false')
+		// Core SPA-mounts every route (csr guards are adapter-owned).
+		assert.ok(!js.includes('r.csr === false'), 'core has no csr mount guards')
 	})
 
 	it('layout knob: data-carrying page with layout=false has one clean route', async () => {
@@ -1076,14 +1082,16 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		assert.equal(existsSync(join(root, '.swelte', 'backend')), false)
 	})
 
-	it('bridge stub: plain routes build with no backend modules', async () => {
+	it('no bridge stub: core SSR-blind, plain routes build with no backend modules', async () => {
 		// No room/WS fns registered -> no backend dir, no hub import.
-		// The bridge stub is present on top.
+		// Core emits no QJS bridge (adapter-owned via its own includes/build).
 		const root = scaffold()
 		await generate(root)
-		const stub = readFileSync(join(root, '.swelte', 'routes', 'swelte_qjs_bridge.v'), 'utf8')
-		assert.ok(stub.includes('pub fn swelte_qjs_render_page('), 'stub has the symbol')
-		assert.ok(!stub.includes('__global'), 'stub carries no globals')
+		assert.equal(
+			existsSync(join(root, '.swelte', 'routes', 'swelte_qjs_bridge.v')),
+			false,
+			'core writes no bridge stub (adapter-owned)'
+		)
 		assert.equal(existsSync(join(root, '.swelte', 'backend')), false)
 	})
 

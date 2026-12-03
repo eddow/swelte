@@ -128,15 +128,13 @@ export async function runPrerender(
 	)
 	const child: ChildProcess = spawn(binary, [], {
 		cwd: root,
-		// SSR on: the crawl needs real HTML (dispatch-only JSON 200s are
-		// skipped). The QJS bridge is embedded in the built binary, so
-		// SWELTE_SSR=1 needs no sidecar.
+		// Core SSR-blind (SPA-only): no SWELTE_SSR* here. The SSR adapter
+		// (`@swelte/ssr-qjs`) overrides the crawl env via its own path —
+		// core crawls whatever HTML the binary serves (shell when SSR-off).
 		env: {
 			...process.env,
 			PORT: String(probePort),
 			SWELTE_DIST: distDir,
-			SWELTE_SSR: '1',
-			SWELTE_SSR_STRICT: '1',
 		},
 		stdio: ['ignore', 'pipe', 'pipe'],
 	})
