@@ -1,5 +1,5 @@
 // Public Swelte library module (universal): same V compiles native +
-// `v -b wasm`. Consumers import it as `my-lib/v/hello.v` (TS) and
+// browser WASM (C backend `-os wasm32_emscripten` + Emscripten). Consumers import it as `my-lib/v/hello.v` (TS) and
 // `npm_my_lib.hello` (V); the dogfood `.svelte` demo imports it as
 // `#lib/hello/api.v` (local WASM, same module file).
 module hello

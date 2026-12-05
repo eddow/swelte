@@ -400,7 +400,7 @@ function strArg(args: Record<string, unknown>, key: string): string {
 }
 
 // Built-in dev fallback: hash_string mirrors src/lib/**/*.v so pages
-// render before `v -b wasm` runs (dev generate() compiles async-safe).
+// render before the frontend Emscripten bundle loads (dev generate() compiles async-safe).
 __registerLibFallback('hash_string', (args) => `hash(${strArg(args, 'input')})`)
 
 type WasmParam = { name: string; kind: 'string' | 'int' | 'bool' | 'unsupported'; vtype: string }
@@ -410,6 +410,120 @@ type WasmExports = {
 	[k: string]: WebAssembly.ExportValue
 }
 const wasmInstances = new Map<string, Promise<WasmExports>>()
+
+type EmscriptenModule = {
+	HEAPU8: Uint8Array
+	_malloc: (n: number) => number
+	_free: (p: number) => void
+	_swelte_alloc: (n: number) => number
+	__vinit: (argc: number, argv: number) => void
+	[key: string]: unknown
+}
+const emscriptenInstances = new Map<string, Promise<EmscriptenModule>>()
+
+async function loadEmscripten(wasmUrl: string, moduleUrl: string): Promise<EmscriptenModule> {
+	let pending = emscriptenInstances.get(wasmUrl)
+	if (!pending) {
+		pending = (async () => {
+			const imported = (await import(/* @vite-ignore */ moduleUrl)) as {
+				default: (options: { locateFile: (path: string) => string }) => Promise<EmscriptenModule>
+			}
+			const ex = await imported.default({ locateFile: (path) => path.endsWith('.wasm') ? wasmUrl : path })
+			ex.__vinit(0, 0)
+			return ex
+		})()
+		emscriptenInstances.set(wasmUrl, pending)
+		void pending.catch(() => {
+			if (emscriptenInstances.get(wasmUrl) === pending) emscriptenInstances.delete(wasmUrl)
+		})
+	}
+	return pending
+}
+
+async function callEmscripten<TResult>(
+	wasmUrl: string,
+	moduleUrl: string,
+	fn: string,
+	args: object,
+	params: WasmParam[],
+	retKind: 'string' | 'int' | 'bool' | 'void' | 'unsupported'
+): Promise<TResult> {
+	const bare = fn.includes('.') ? (fn.split('.').pop() as string) : fn
+	let ex: EmscriptenModule
+	try {
+		ex = await loadEmscripten(wasmUrl, moduleUrl)
+	} catch (error) {
+		const fallback = libFallbacks.get(bare)
+		if (fallback) return fallback((args ?? {}) as Record<string, unknown>) as TResult
+		throw new SwelteRpcError(wasmUrl, bare, 0, {
+			error: error instanceof Error ? error.message : String(error), kind: 'load', fn: bare, path: wasmUrl,
+		}, '')
+	}
+	const target = ex[`_${bare}`]
+	if (typeof target !== 'function') {
+		const fallback = libFallbacks.get(bare)
+		if (fallback) return fallback((args ?? {}) as Record<string, unknown>) as TResult
+		throw new SwelteRpcError(wasmUrl, bare, 0, { error: 'unknown fn', kind: 'export', fn: bare, path: wasmUrl }, '')
+	}
+	const call = target as (...argv: number[]) => number | undefined
+	const descriptors: number[] = []
+	const argBytes: number[] = []
+	let rp = 0
+	const view = () => new DataView(ex.HEAPU8.buffer)
+	try {
+		const argv: number[] = []
+		if (retKind === 'string') {
+			rp = ex._malloc(12)
+			if (!rp) throw new Error('return descriptor allocation failed')
+			new Uint8Array(ex.HEAPU8.buffer, rp, 12).fill(0)
+			argv.push(rp)
+		}
+		const enc = new TextEncoder()
+		for (const p of params) {
+			const value = (args as Record<string, unknown>)[p.name]
+			if (p.kind === 'string') {
+				const bytes = enc.encode(typeof value === 'string' ? value : String(value ?? ''))
+				argBytes.push(bytes.length)
+				const data = ex._swelte_alloc(bytes.length || 1) // GC-owned; V may retain it.
+				if (!data) throw new Error('input allocation failed')
+				ex.HEAPU8.set(bytes, data)
+				const descriptor = ex._malloc(12) // JS-owned, freed after the call.
+				if (!descriptor) throw new Error('input descriptor allocation failed')
+				descriptors.push(descriptor)
+				view().setUint32(descriptor, data, true)
+				view().setInt32(descriptor + 4, bytes.length, true)
+				view().setInt32(descriptor + 8, 0, true)
+				argv.push(descriptor)
+			} else if (p.kind === 'int') argv.push(Number(value ?? 0) | 0)
+			else if (p.kind === 'bool') argv.push(value ? 1 : 0)
+			else throw new Error(`unsupported param ${p.name}: ${p.vtype}`)
+		}
+		const raw = call(...argv)
+		if (retKind === 'string') {
+			const ptr = view().getUint32(rp, true)
+			const len = view().getInt32(rp + 4, true)
+			if (len < 0 || ptr + len > ex.HEAPU8.byteLength || (len > 0 && ptr === 0))
+				throw new Error(`bad string return (ptr=${ptr} len=${len})`)
+			return new TextDecoder().decode(ex.HEAPU8.subarray(ptr, ptr + len)) as TResult
+		}
+		if (retKind === 'bool') return Boolean(raw) as TResult
+		if (retKind === 'int') return (typeof raw === 'number' ? raw | 0 : 0) as TResult
+		if (retKind === 'void') return undefined as TResult
+		throw new Error(`unsupported return kind for ${bare}`)
+	} catch (error) {
+		if (error instanceof SwelteRpcError) throw error
+		const message = error instanceof Error ? error.message : String(error)
+		const kind = /out of memory|allocation failed/i.test(message)
+			? 'oom' : error instanceof WebAssembly.RuntimeError ? 'trap' : 'abi'
+		throw new SwelteRpcError(wasmUrl, bare, 0, {
+			error: message, kind, fn: bare, path: wasmUrl,
+			pages: ex.HEAPU8.byteLength / 65536, argBytes,
+		}, '')
+	} finally {
+		for (const ptr of descriptors) ex._free(ptr)
+		if (rp) ex._free(rp)
+	}
+}
 
 function wasmEnv(memory: () => WebAssembly.Memory | undefined): WebAssembly.Imports {
 	return {
@@ -452,7 +566,7 @@ async function loadWasm(url: string): Promise<WasmExports> {
 
 /**
  * Internal WASM caller for code-generated `#lib/*.v` stubs
- * (spec v-imports.md §4). Proven ABI (V 0.5.2, `v -b wasm -os browser`):
+ * (spec v-imports.md §4). Proven ABI (V 0.5.2, C backend `-os wasm32_emscripten -gc boehm` + Emscripten):
  * numerics are i32 params/returns; strings marshal as `{data ptr, len
  * i32}` structs — params as ONE i32 pointer to the struct, returns via
  * a caller-allocated hidden out-pointer passed FIRST (`fn(rp, ...args)`
@@ -465,8 +579,10 @@ export async function __swelteWasmCall<TResult>(
 	fn: string,
 	args: object = {},
 	params: WasmParam[] = [],
-	retKind: 'string' | 'int' | 'bool' | 'void' | 'unsupported' = 'unsupported'
+	retKind: 'string' | 'int' | 'bool' | 'void' | 'unsupported' = 'unsupported',
+	moduleUrl?: string
 ): Promise<TResult> {
+	if (moduleUrl) return callEmscripten<TResult>(wasmUrl, moduleUrl, fn, args, params, retKind)
 	const bare = fn.includes('.') ? (fn.split('.').pop() as string) : fn
 	const fallback = libFallbacks.get(bare)
 	const fail = (detail: string): TResult => {

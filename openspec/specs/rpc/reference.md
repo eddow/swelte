@@ -33,7 +33,7 @@ helpers). `.swelte/server.v` (generated harness: `Hand` + static handlers
   case rule).
   Import from `#routes/...` (or relative `./x.v`).
 - `src/lib/**/*.v` — isomorphic lib. Never routed, never fetched.
-  Same V compiles native + `v -b wasm`; TS import is always `async`.
+  Same V compiles native + browser WASM (C backend + Emscripten); TS import is always `async`.
   Import from `#lib/...`. `src/lib/**/backend/*.v` (or `*_backend.v`) is **backend-only**
   (build error from browser code).
 - npm V libraries — reusable modules declared by a dependency's
@@ -259,5 +259,5 @@ GET /api/greet?payload="world"  Accept: application/json
 
 `#lib/`: `postMessage`-free. `import { hash_string } from
 '#lib/crypto/hash.v'` runs the WASM module in-process (dev: JS
-fallback with a console warning until `v -b wasm` lands).
+fallback with a console warning if the Emscripten bundle fails to load).
 Same `SwelteRpcError` class, `status: 0`.

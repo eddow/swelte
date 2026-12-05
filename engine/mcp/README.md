@@ -53,7 +53,7 @@ MCP; use `swelte check --format json` in scripts/CI where MCP is absent.
 
 ## Wasm maps
 
-Every `v -b wasm` compile emits a name map next to the `.wasm` inside
+Every frontend V→C→Emscripten compile emits a name map next to the `.wasm` inside
 `.swelte/` (gitignored, never published): dev per-module
 `.swelte/dev/<mod>.wasm.map` (+ the kept `<mod>.compile.v` unit) and the
 prod bundle `.swelte/app_lib.wasm.map`. `explain_bytecode_error` reads

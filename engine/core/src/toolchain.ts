@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 /**
  * Conda (`miniconda3/bin`) ships its own `ld` that shadows the system
  * linker on PATH. `gcc` resolves `ld` via PATH, so any V C-link step
- * (`v -o`, `v run`, `v -b wasm`, vendored QuickJS `gcc -c`) fails with:
+ * (`v -o`, `v run`, `v -os wasm32_emscripten`, vendored QuickJS `gcc -c`)
  *   `ld: /lib/x86_64-linux-gnu/libc.so.6: undefined reference to
  *    __nptl_change_stack_perm@GLIBC_PRIVATE`
  * even though the V sources are fine. Every child process that can reach

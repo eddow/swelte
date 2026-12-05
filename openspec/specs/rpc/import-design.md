@@ -38,7 +38,7 @@ a named export. **Directory decides runtime; extension stays `.v`:**
 
 Deleted: `sdk.post/get/worker.call` as user API, `@[expose]`, `src/pages/`,
 `src/api/`, `./$types` shims.
-`@swelte/rust` is dropped — WASM stays V (`v -b wasm`), no Rust
+`@swelte/rust` is dropped — browser WASM stays V (C backend `-os wasm32_emscripten` + Emscripten), no Rust
 package, no `*.rs` imports. Aliases follow SvelteKit: `#routes`, `#lib`.
 
 ## 2. File layout
@@ -107,7 +107,7 @@ Rules (`routeFor`, once in `vite.ts`, reused by V dispatcher gen):
 * Any path under `src/lib/`. Never routed, never fetched, never
   appears in the V dispatcher or the dev proxy.
 * Same V source must compile both ways: `v` native (unused on server
-  for now, but kept importable) and `v -b wasm` (browser).
+  for now, but kept importable) and V's C backend `-os wasm32_emscripten` + Emscripten (browser).
   Constraint (warn in dev, error at build):
   `#lib/` (non-`server`) may import only the portable subset —
   `strings`, `math`, `encoding/*`, `crypto/*`, `json`, `json2`.

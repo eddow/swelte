@@ -1,4 +1,4 @@
-// WASM demo: isomorphic lib call (dev fallback until `v -b wasm` lands).
+// WASM demo: isomorphic lib call served by the frontend Emscripten bundle.
 module wasm_page
 
 @[get]

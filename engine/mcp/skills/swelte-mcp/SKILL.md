@@ -33,5 +33,5 @@ tools below are what it offers.
   reuses core's route mapping, so its URLs always match the build.
 - `validate_data_contract` before wiring a new `@[load]` to a component.
 - `explain_bytecode_error` needs a fresh build: `.wasm.map` files live
-  under `.swelte/` and refresh on every `v -b wasm` compile.
+  under `.swelte/` and refresh on every frontend V→C→Emscripten compile.
 - Wasm resolution is fn-level (V emits no DWARF); QuickJS frames are line-level.

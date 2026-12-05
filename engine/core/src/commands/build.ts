@@ -1,7 +1,7 @@
 // `swelte build`: typecheck -> generate -> `vite build` -> `v -o` server binary.
 // The V binary serves dist/ + API (single artifact, no Node at runtime).
 // Roadmap §6: prod WASM bundle compiles in the plugin's generateBundle
-// hook (`v -b wasm -os browser` → dist/assets/app_lib-*.wasm, exactly
+// hook (V C backend `-os wasm32_emscripten` + emcc → dist/assets/app_lib-*.wasm, exactly
 // one *.wasm in dist/assets/ — the [swelte] log line proves it).
 // Cross-build: `swelte build --target-os <os> --target-arch <arch>`
 // (linux|macos|windows × amd64|arm64; also SWELTE_TARGET_OS/ARCH env or

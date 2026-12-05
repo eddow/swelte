@@ -1,4 +1,3 @@
-import { execFileSync as execVSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join, resolve, sep } from 'node:path'
@@ -65,11 +64,12 @@ import type {
 import {
 	compileLibWasm,
 	compileNpmVModuleWasm,
+	exportWasmFunctions,
 	npmVWasmImport,
 	npmVWasmWrapper,
-	WASM_KNOWN_BROKEN,
 	wasmBlockedImports,
 } from './wasm.js'
+import { compileEmscriptenWasm } from './wasm-emscripten.js'
 
 export function swelte(options: SweltePluginOptions = {}): Plugin {
 	let compat = options.compat === 'sveltekit'
@@ -178,7 +178,7 @@ export function swelte(options: SweltePluginOptions = {}): Plugin {
 	const usedLibFiles = new Set<string>()
 	const usedNpmVExports = new Set<string>()
 	let npmVBySpecifier = new Map<string, NpmVExport>()
-	// Lazy V binary for `v -b wasm` (resolved on first compile).
+	// Lazy V binary for the frontend Emscripten compile (resolved on first compile).
 	let vBin = ''
 	const vBackendUrl =
 		options.vBackendUrl ?? process.env.SWELTE_V_BACKEND_URL ?? process.env.VITE_SWELTE_V_BACKEND_URL
@@ -843,10 +843,11 @@ ${list(st.fields, (fld) => `\t${fld.name}${fld.optional ? '?' : ''}: ${fld.tstyp
 						rejectServerNpmImport(readFileSync(source, 'utf8'), item.specifier)
 					}
 					const outWasm = join(devWasmDirFor(root), `${mod}.wasm`)
-					let fresh = existsSync(outWasm)
+					let fresh = existsSync(outWasm) && existsSync(outWasm.replace(/\.wasm$/, '.js'))
 					if (fresh) {
 						const builtAt = statSync(outWasm).mtimeMs
-						fresh = sources.every((file) => statSync(file).mtimeMs <= builtAt)
+						fresh = sources.every((file) => statSync(file).mtimeMs <= builtAt) &&
+							readFileSync(outWasm.replace(/\.wasm$/, '.js'), 'utf8').includes('Module["_swelte_alloc"]')
 					}
 					if (!fresh) {
 						try {
@@ -1490,7 +1491,9 @@ ${list(st.fields, (fld) => `\t${fld.name}${fld.optional ? '?' : ''}: ${fld.tstyp
 							const outWasm = join(devWasmDirFor(root), `${mod}.wasm`)
 							let fresh = false
 							try {
-								fresh = statSync(outWasm).mtimeMs >= statSync(f).mtimeMs
+								fresh = statSync(outWasm).mtimeMs >= statSync(f).mtimeMs &&
+									existsSync(outWasm.replace(/\.wasm$/, '.js')) &&
+									readFileSync(outWasm.replace(/\.wasm$/, '.js'), 'utf8').includes('Module["_swelte_alloc"]')
 							} catch {
 								/* missing */
 							}
@@ -2564,13 +2567,14 @@ export declare const dev: boolean
 				) => {
 					try {
 						const url = new URL(req.url ?? '/', 'http://localhost')
-						if (url.pathname.startsWith('/@swelte-dev/') && url.pathname.endsWith('.wasm')) {
-							const mod = url.pathname.slice('/@swelte-dev/'.length, -'.wasm'.length)
-							const fp = join(devWasmDirFor(server.config.root), `${mod}.wasm`)
+						if (url.pathname.startsWith('/@swelte-dev/') && /\.(wasm|js)$/.test(url.pathname)) {
+							const ext = url.pathname.endsWith('.wasm') ? '.wasm' : '.js'
+							const mod = url.pathname.slice('/@swelte-dev/'.length, -ext.length)
+							const fp = join(devWasmDirFor(server.config.root), `${mod}${ext}`)
 							if (existsSync(fp)) {
 								const buf = readFileSync(fp)
 								res.statusCode = 200
-								res.setHeader('content-type', 'application/wasm')
+								res.setHeader('content-type', ext === '.wasm' ? 'application/wasm' : 'text/javascript')
 								res.setHeader('cache-control', 'no-store')
 								res.end(buf)
 								return
@@ -2675,10 +2679,11 @@ export declare const dev: boolean
 		},
 		generateBundle(_opts, bundle) {
 			const root = activeRoot || process.cwd()
-			// Production WASM bundle first (`v -b wasm` → dist/assets/app_lib-*.wasm):
+			// Production WASM bundle first (V C backend + Emscripten → dist/assets/app_lib-*.wasm):
 			// its hashed name is captured below for the SW precache (item 14 —
 			// the wasm `emitFile` lands too late for the bundle scan to see it).
 			let wasmAsset: string | null = null
+			let wasmModuleAsset: string | null = null
 			const libAbs = resolve(root, libDir)
 			if (existsSync(libAbs) || usedNpmVExports.size > 0) {
 				// Tree-shaking: only bundle #lib/ files actually imported
@@ -2729,24 +2734,6 @@ export declare const dev: boolean
 						const blocked = wasmBlockedImports(src)
 						if (blocked.length > 0)
 							throw new Error(`${libDir}/${mod}.v: blocked import(s): ${blocked.join(', ')}`)
-						const broken = [
-							...new Set(
-								[...src.matchAll(/^\s*import\s+([^\n;]+)/gm)]
-									.flatMap((m) => m[1].split(','))
-									.map((p) => p.trim().split(/\s+/)[0])
-									.map((mm) => mm.split('.')[0])
-									.filter((top) => WASM_KNOWN_BROKEN.has(top))
-							),
-						]
-						if (broken.length > 0)
-							throw new Error(
-								libDir +
-									'/' +
-									mod +
-									'.v: uses known-broken wasm stdlib (' +
-									broken.join(', ') +
-									') — V 0.5.2 backend limitation'
-							)
 						parts.push(
 							src
 								.replace(/^\s*module\s+\S+.*$/m, '')
@@ -2784,17 +2771,21 @@ pub fn swelte_alloc(n int) &u8 {
 						...parts,
 					].join('\n')
 					const tmpEntry = join(resolve(root, outDir), '.bundle.compile.v')
-					writeIfChanged(tmpEntry, entry)
+					writeIfChanged(tmpEntry, exportWasmFunctions(entry, [...seenFns]))
 					try {
 						const tmpWasm = join(resolve(root, outDir), `.${prodWasmName}`)
 						if (!vBin) vBin = resolveV(import.meta.url)
-						execVSync(vBin, ['-b', 'wasm', '-os', 'browser', '-o', tmpWasm, tmpEntry], {
-							stdio: ['ignore', 'pipe', 'pipe'],
+						const { jsPath } = compileEmscriptenWasm({
+							vBin, entryV: tmpEntry, outWasm: tmpWasm, exports: [...seenFns],
+							moduleRoot: join(resolve(root, outDir)),
 						})
 						const bytes = readFileSync(tmpWasm)
 						const ref = this.emitFile({ type: 'asset', name: prodWasmName, source: bytes })
 						const fileName = this.getFileName(ref)
 						wasmAsset = fileName.startsWith('/') ? fileName : `/${fileName}`
+						const jsRef = this.emitFile({ type: 'asset', name: 'app_lib.js', source: readFileSync(jsPath) })
+						const jsFileName = this.getFileName(jsRef)
+						wasmModuleAsset = jsFileName.startsWith('/') ? jsFileName : `/${jsFileName}`
 						// Bundle name map (stays in .swelte/, never emitted):
 						// fn -> source module for trap resolution.
 						writeIfChanged(
@@ -2823,16 +2814,15 @@ pub fn swelte_alloc(n int) &u8 {
 							)
 						)
 						for (const [id, info] of Object.entries(bundle)) {
-							if (
-								id.endsWith('.js') &&
-								info.type === 'chunk' &&
-								info.code.includes(`/assets/${prodWasmName}`)
-							) {
-								info.code = info.code.split(`/assets/${prodWasmName}`).join(`/${fileName}`)
+							if (id.endsWith('.js') && info.type === 'chunk') {
+								info.code = info.code
+									.split(`/assets/${prodWasmName}`).join(`/${fileName}`)
+									.split('/assets/app_lib.js').join(`/${jsFileName}`)
 							}
 						}
 						try {
 							rmSync(tmpWasm)
+							rmSync(jsPath)
 						} catch {
 							/* ignore */
 						}
@@ -2856,6 +2846,7 @@ pub fn swelte_alloc(n int) &u8 {
 						bundle as unknown as Record<string, { type?: string; fileName?: string }>
 					)
 					if (wasmAsset !== null && !precache.includes(wasmAsset)) precache.push(wasmAsset)
+					if (wasmModuleAsset !== null && !precache.includes(wasmModuleAsset)) precache.push(wasmModuleAsset)
 					// Offline fallback page (item 5): only precached when
 					// configured AND the prerender pass wrote it. Shell +
 					// immutable assets stay cached; API/SSE network-only.
