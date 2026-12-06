@@ -476,6 +476,8 @@ export function collectSvelteManifest(
 		if (route === null) continue
 		// Static .svelte sibling (no .v) must carry no @[...] attrs:
 		// it ships zero JS either way (pure static HTML/JS, no data channel).
+		// Strip markup text first: docs pages legitimately mention ` @[sse] `
+		// inside <code>/fences — only <script> content can carry a real hint.
 		if (!vMods.has(mod)) {
 			let src = ''
 			try {
@@ -483,7 +485,9 @@ export function collectSvelteManifest(
 			} catch {
 				src = ''
 			}
-			const badAttr = /@\[(get|post|put|delete|patch|rpc|sse|before|after)\b/.exec(src)
+			const scriptMatch = /<script[\s>][\s\S]*?<\/script>/i.exec(src)
+			const scanSrc = scriptMatch ? scriptMatch[0] : src.replace(/<code[\s>][\s\S]*?<\/code>/gi, '').replace(/`[^`]*`/g, '')
+			const badAttr = /@\[(get|post|put|delete|patch|rpc|sse|before|after)\b/.exec(scanSrc)
 			if (badAttr) {
 				throw new Error(
 					`[swelte] ${routesDir}/${rel}: @[${badAttr[1]}] on a .svelte file with no .v partner does nothing — add ${routesDir}/${mod}.v or remove the attribute.`
