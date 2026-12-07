@@ -486,7 +486,9 @@ export function collectSvelteManifest(
 				src = ''
 			}
 			const scriptMatch = /<script[\s>][\s\S]*?<\/script>/i.exec(src)
-			const scanSrc = scriptMatch ? scriptMatch[0] : src.replace(/<code[\s>][\s\S]*?<\/code>/gi, '').replace(/`[^`]*`/g, '')
+			const scanSrc = scriptMatch
+				? scriptMatch[0]
+				: src.replace(/<code[\s>][\s\S]*?<\/code>/gi, '').replace(/`[^`]*`/g, '')
 			const badAttr = /@\[(get|post|put|delete|patch|rpc|sse|before|after)\b/.exec(scanSrc)
 			if (badAttr) {
 				throw new Error(

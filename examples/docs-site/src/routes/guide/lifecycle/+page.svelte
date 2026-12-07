@@ -28,6 +28,14 @@ import DocsNav from '#lib/DocsNav.svelte'
 	<code>invalidateAll()</code>
 	awaits a load refresh and committed props; tagged invalidation refreshes affected active loads.
 	Refresh preserves mounted component state when route and wrapper identities remain unchanged.
+	Navigations that share layout wrappers keep the common prefix mounted: shared
+	<code>+route.svelte</code> instances do not re-run <code>onMount</code>/<code>onDestroy</code>,
+	<code>$state</code> and DOM (including sidebar scroll) survive, and only props update in place.
+	Param-only navigations mount nothing. All loads re-run on every navigation; only mounting is
+	diffed — use <code>$effect</code> or navigation guards, not <code>onMount</code>, for
+	per-navigation work. Scroll is window-only: plain links scroll to top,
+	<code>data-swelte-noscroll</code> keeps position, hashes scroll to anchors, and back/forward
+	restores the window position without touching inner scroll containers.
 </p>
 <h2 class="text-2xl font-bold mt-8">Native lifecycle and reporting</h2>
 <p class="opacity-80 mt-2">

@@ -109,6 +109,20 @@ hash across goto/history; popstate must use the full browser URL. Handle a load
 redirect explicitly and publish errors with their status. Avoid publishing a
 stale response when a later navigation/refresh has already completed.
 
+Navigations between routes sharing wrappers keep the common component prefix
+mounted and update only the changed suffix: shared `+route.svelte` instances do
+not re-run `onMount`/`onDestroy`, `$state` and DOM (including layout-inner
+scroll positions) survive, and only props update in place. Param-only
+navigations mount nothing. All `load` levels re-run on every navigation; only
+mounting is diffed. Layout components must use `$effect`/guards, not `onMount`,
+for per-navigation work.
+
+Scroll semantics are window-only: normal navigations scroll the window to the
+top, hash links scroll to the anchor, navigations marked `data-swelte-noscroll`
+(or the SvelteKit alias) keep the window position, and back/forward restores
+the saved window position (`history.scrollRestoration = 'manual'`). The router
+never touches layout-inner scroll containers.
+
 The awaited router refresh operation re-runs the current load URL and
 updates mounted props without creating a history entry. Preserve component
 instances/local state when route and wrapper identity are unchanged. Connect

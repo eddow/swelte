@@ -22,6 +22,28 @@ import { parseVFile } from './parse.js'
 import { chunkKeyFor, collectSvelteManifest, modulePath } from './routes.js'
 import type { MatcherDef, SvelteRouteEntry } from './types.js'
 
+/**
+ * Longest common prefix of two mounted route chains (root-first links).
+ * Links match by mod + resolved component identity: shared wrappers keep
+ * their instances (and DOM/scroll) while only the changed suffix remounts.
+ * Pure (no DOM): unit-tested, and its source is embedded verbatim into
+ * `.swelte/routes.js` so codegen and runtime share one implementation.
+ */
+export function swelteCommonPrefix(
+	oldChain: { mod: string; comp: unknown }[],
+	newChain: { mod: string; comp: unknown }[]
+): number {
+	let n = 0
+	while (
+		n < oldChain.length &&
+		n < newChain.length &&
+		oldChain[n].mod === newChain[n].mod &&
+		oldChain[n].comp === newChain[n].comp
+	)
+		n++
+	return n
+}
+
 /** Everything `emitClientRouter` needs — all owned by `generate()`. */
 export interface ClientRouterInput {
 	/** Absolute path to `src/routes`. */
@@ -236,6 +258,7 @@ export function emitClientRouter(input: ClientRouterInput): ClientRouterOutput {
 		`const ERROR_COMPONENTS = { ${boundaryFiles.map((file, index) => `${JSON.stringify(file)}: SwelteBoundary${index}`).join(', ')} }`
 	)
 	o.push(selectErrorBoundaries.toString(), errorBoundaryProps.toString())
+	o.push(swelteCommonPrefix.toString())
 
 	o.push(`
 import { flushSync, mount, hydrate, unmount } from 'svelte'
@@ -295,6 +318,13 @@ export const ROUTES = [
 	o.push(`]
 
 let __mountedRoots = []
+// Root-first mounted chain: [{ mod, comp, props, instance, host, slot }].
+// Non-leaf levels own a stable outlet slot (data-swelte-outlet) holding the
+// child subtree; navigations swap only the changed suffix inside the deepest
+// surviving slot. Hydrated levels carry host/slot null (SSR DOM adopted in
+// place) — structural reuse falls back to a full mount, data-only patching
+// still applies.
+let __mountedChain = []
 let __levelProps = []
 let __lastEnvelope = null
 function __dataFor(envelope, mod, leaf) {
@@ -336,8 +366,19 @@ function __propsValue(r, envelope, params, mod, leaf) {
   return envelope?.compat ? { params, data, form: envelope.form ?? null } : { params, ...data, form: envelope?.form ?? null }
 }
 function __props(r, envelope, params, mod, leaf) {
-  const props = createProps(__propsValue(r, envelope, params, mod, leaf))
+  return __trackLevel(r, createProps(__propsValue(r, envelope, params, mod, leaf)), mod, leaf, params)
+}
+function __trackLevel(r, props, mod, leaf, params) {
   __levelProps.push({ r, props, mod, leaf, params })
+  return props
+}
+// In-place prop patch for preserved levels: drop stale keys, assign fresh
+// values inside flushSync. The props object (and its $state linkage, and the
+// survivor's children snippet) stays identical, so onMount/onDestroy do not
+// re-fire and DOM/scroll survive.
+function __patchPropsInPlace(props, next) {
+  for (const key of Object.keys(props)) if (key !== 'children' && !(key in next)) delete props[key]
+  Object.assign(props, next)
   return props
 }
 function __publish(r, envelope, url, params, state) {
@@ -361,18 +402,64 @@ function __swelteResolveRoute(r) {
 function __teardownMounted() {
 	for (const inst of __mountedRoots) { try { flushSync(() => unmount(inst)) } catch {} }
 	__mountedRoots = []
+	__mountedChain = []
 	__levelProps = []
 }
-// Swap without an empty frame: teardown and mount inside one flushSync so
-// no intermediate commit callbacks run with a null batch — that window is
-// where Svelte's DEV-only await_reactivity_loss tracker fires on an
-// unrelated each block (see /router/live). Mount off-DOM, move the new
-// tree in, then drop the old tree: atomic swap, no blank flash.
+// Mount helper: build one full tree (leaf-first) whose non-leaf levels each
+// own a stable outlet slot holding the child subtree. Root-first links come
+// back for chain tracking: [{ mod, comp, props, instance, host, slot }].
+// The leaf's host carries the component DOM; every other host carries one
+// slot element whose child is the next level's host — swapping suffix content
+// means swapping children of the deepest surviving slot.
+function __mountLevelTree(pageComp, wrapComps, levelProps, target) {
+  const leafProps = levelProps[levelProps.length - 1]
+  const leafHost = document.createElement('div')
+  const pageInst = mount(pageComp, { target: leafHost, props: leafProps })
+  const links = [{ mod: null, comp: pageComp, props: leafProps, instance: pageInst, host: leafHost, slot: null }]
+  let childHost = leafHost
+  for (let i = levelProps.length - 2; i >= 0; i--) {
+    const slot = document.createElement('div')
+    slot.setAttribute('data-swelte-outlet', String(i))
+    slot.appendChild(childHost)
+    const host = document.createElement('div')
+    host.appendChild(slot)
+    const snip = (anchor) => { anchor.before(slot) }
+    const wp = levelProps[i]
+    wp.children = snip
+    const inst = mount(wrapComps[i], { target: host, props: wp })
+    links.unshift({ mod: null, comp: wrapComps[i], props: wp, instance: inst, host, slot })
+    childHost = host
+  }
+  const rootHost = links[0]?.host ?? leafHost
+  if (rootHost.parentNode !== target) target.appendChild(rootHost)
+  else if (target.firstChild !== rootHost) target.insertBefore(rootHost, target.firstChild)
+  return links
+}
+// The atomic-swap ordering comment preserved from the pre-prefix router:
+// teardown the doomed subtree FIRST inside the same flushSync (old effects
+// destroyed before the new tree mounts), so the old page's each-block commit
+// callbacks can't fire while the new page's async boundary tracker is live —
+// that overlap is the /router/live await_reactivity_loss source (both batches
+// null + stale each read). Suffix swaps keep this: unmount doomed instances
+// before mounting the suffix, inside one flushSync, with the new subtree
+// staged off-DOM and moved into the survivor slot in the same flush.
+function __finishFullMount(target, links) {
+  target.textContent = ''
+  const rootHost = links[0]?.host
+  if (rootHost) target.appendChild(rootHost)
+  __mountedRoots = links.map((l) => l.instance)
+  __mountedChain = links
+}
+// Mount a fresh tree for the suffix [start..end) (root-first indices) into
+// host elements staged off-DOM, then in one flushSync: unmount the doomed
+// old chain tail (leaf-first), patch survivor props in place, insert the new
+// subtree into the deepest surviving slot (or target when nothing survives),
+// and rebuild level/chain tracking.
 function __swapIn(target, build) {
 	const host = document.createElement('div')
 	const oldRoots = __mountedRoots
 	__mountedRoots = []
-	const inst = build(host)
+	const linksOrInst = build(host)
 	const next = host.firstChild
 	flushSync(() => {
 		if (!next) {
@@ -383,11 +470,159 @@ function __swapIn(target, build) {
 		}
 		for (const o of oldRoots) { try { unmount(o) } catch {} }
 	})
-	__mountedRoots = inst ? (Array.isArray(inst) ? inst.flat() : [inst]) : []
+	if (Array.isArray(linksOrInst) && linksOrInst.length && linksOrInst[0]?.host) {
+		__mountedRoots = linksOrInst.map((l) => l.instance)
+		__mountedChain = linksOrInst
+	} else {
+		__mountedRoots = linksOrInst ? (Array.isArray(linksOrInst) ? linksOrInst.flat() : [linksOrInst]) : []
+		__mountedChain = []
+	}
+}
+// Resolve every level of a route chain to components (root-first).
+// Returns { page, wraps, mods } where mods[i]/wraps[i] line up with
+// [...wrapperMods, mod] at the same index.
+async function __resolveChain(r) {
+  const rc = await __swelteResolveRoute(r)
+  const mods = [...r.wrapperMods, r.mod]
+  const comps = [...rc.wrappers, rc.page]
+  return { page: rc.page, wraps: rc.wrappers, mods, comps }
+}
+// Track a freshly built chain: __levelProps (root-first records for the
+// refresh fast path) becomes the new props array; __mountedRoots the new
+// instances.
+function __retrack(newRecords) {
+  __levelProps = newRecords.map((rec) => ({ r: rec.r, props: rec.props, mod: rec.mod, leaf: rec.leaf, params: rec.params }))
+  __mountedRoots = newRecords.map((rec) => rec.instance)
+}
+// Suffix-only navigation: keep the common component prefix mounted,
+// unmount only the doomed tail (leaf-first), patch survivor props in place,
+// build the changed suffix staged off-DOM, and move it into the deepest
+// surviving outlet slot. When nothing survives (or the old chain has no
+// usable outlet — e.g. post-hydration), fall back to a full atomic mount.
+// Levels compare by mod + resolved component; param-only navigations reuse
+// the entire chain with zero mounts/unmounts. All data (survivors + suffix)
+// is already prepared via __prepareData before this runs: only mounting is
+// diffed, never skipped.
+function __swapSuffix(target, oldChain, survivors, newRecords, pending) {
+  const keep = survivors.length
+  const doomed = oldChain.slice(keep).reverse()
+  const survivorSlot = keep > 0 ? (survivors[keep - 1].slot ?? oldChain[keep - 1]?.slot ?? null) : null
+  const canReuse = keep === 0 || (survivorSlot && survivorSlot.isConnected !== false)
+  __levelProps = []
+  __mountedRoots = []
+  if (!canReuse) {
+    // No usable outlet (e.g. post-hydration hosts are null): full atomic
+    // mount of the ENTIRE new chain. Survivor instances cannot be transplanted
+    // (their DOM lives in the torn-down tree), so unmount them and mount
+    // fresh — but patch survivor props first so nothing is lost, and unmount
+    // the doomed tail leaf-first before mounting the replacement.
+    for (const s of survivors) {
+      try {
+        __patchPropsInPlace(s.props, __propsValue(s.r, s.envelope, s.params, s.mod, s.leaf))
+      } catch {}
+    }
+    const full = [...survivors, ...pending]
+    const fullProps = full.map((rec) => __trackLevel(rec.r, rec.props, rec.mod, rec.leaf, rec.params))
+    const fullComps = full.map((p) => p.comp)
+    const pageComp = fullComps[fullComps.length - 1]
+    const wrapComps = fullComps.slice(0, -1)
+    full.forEach((rec, i) => {
+      // Drop the stale children snippet (closed over the torn-down slot);
+      // __mountLevelTree assigns a fresh one for non-leaf levels.
+      try {
+        delete fullProps[i].children
+      } catch {}
+      rec.props = fullProps[i]
+    })
+    const built = __mountLevelTree(pageComp, wrapComps, fullProps, document.createElement('div'))
+    built.forEach((l, i) => {
+      l.mod = full[i].mod
+    })
+    flushSync(() => {
+      for (const d of doomed) {
+        try {
+          unmount(d.instance)
+        } catch {}
+      }
+      for (const s of survivors) {
+        try {
+          if (s.instance) unmount(s.instance)
+        } catch {}
+      }
+      __finishFullMount(target, built)
+      __retrack(full.map((p, i) => ({ ...p, props: built[i].props, instance: built[i].instance })))
+      built.forEach((l, i) => {
+        full[i].instance = l.instance
+        __mountedChain[i] = { ...l }
+      })
+    })
+    return
+  }
+  for (const rec of survivors) __trackLevel(rec.r, rec.props, rec.mod, rec.leaf, rec.params)
+  const suffixLinks = []
+  for (const rec of pending) {
+    const props = __trackLevel(rec.r, rec.props, rec.mod, rec.leaf, rec.params)
+    suffixLinks.push({ mod: rec.mod, comp: rec.comp, props, instance: null, host: null, slot: null })
+  }
+  const host = document.createElement('div')
+  const pageComp = pending.length ? pending[pending.length - 1].comp : null
+  const wrapComps = pending.slice(0, -1).map((p) => p.comp)
+  const suffixProps = suffixLinks.map((l) => l.props)
+  const staged = pageComp ? __mountLevelTree(pageComp, wrapComps, suffixProps, host) : []
+  staged.forEach((l, i) => { l.mod = pending[i].mod })
+  const stagedRoot = staged[0]?.host ?? null
+  const paramOnly = keep > 0 && keep === oldChain.length && pending.length === 0
+  flushSync(() => {
+    for (const d of doomed) { try { unmount(d.instance) } catch {} }
+    for (const s of survivors) { try { __patchPropsInPlace(s.props, __propsValue(s.r, s.envelope, s.params, s.mod, s.leaf)) } catch {} }
+    if (paramOnly) {
+      // Same chain, new params: zero mounts/unmounts, DOM untouched.
+    } else if (stagedRoot) {
+      const slotHost = survivorSlot ?? target
+      if (survivorSlot) { survivorSlot.textContent = ''; survivorSlot.appendChild(stagedRoot) }
+      else { target.textContent = ''; target.appendChild(stagedRoot) }
+    }
+    const merged = [
+      ...survivors.map((s, i) => ({ ...oldChain[i], props: s.props, instance: oldChain[i].instance })),
+      ...staged.map((l, i) => ({ mod: pending[i].mod, comp: pending[i].comp, props: l.props, instance: l.instance, host: l.host, slot: l.slot })),
+    ]
+    __mountedChain = merged
+    __mountedRoots = merged.map((l) => l.instance)
+    __retrack([...survivors.map((s) => ({ r: s.r, props: s.props, mod: s.mod, leaf: s.leaf, params: s.params })), ...pending])
+    pending.forEach((p, i) => { p.instance = staged[i]?.instance ?? null })
+  })
 }
 function __renderError(target, pathname, error, envelope, hydrating = false) {
   const hit = __matchRoute(pathname)
   let candidates = selectErrorBoundaries(ERROR_BOUNDARIES, hit?.route.mod ?? null, pathname)
+  const marker = target.getAttribute?.('data-swelte-error-boundary')
+  if (hydrating && marker) {
+    const selected = candidates.findIndex((boundary) => encodeURIComponent(boundary.svelte) === marker)
+    if (selected >= 0) candidates = candidates.slice(selected)
+  }
+  for (const boundary of candidates) {
+    if (__renderErrorInto(target, pathname, error, envelope, hydrating, boundary)) return true
+  }
+  return false
+}
+// Boundary-index where an error render cuts the mounted chain: keep mounted
+// levels above the boundary's wrapper set, remount from the cut. Returns -1
+// when no boundary matches or the mounted chain cannot cover the keep set.
+function __errorCut(errorProps, pathname) {
+  try {
+    const hit = __matchRoute(pathname)
+    const candidates = selectErrorBoundaries(ERROR_BOUNDARIES, hit?.route.mod ?? errorProps?.params ? hit?.route.mod ?? null : null, pathname)
+    if (!candidates.length || !__mountedChain.length) return -1
+    const boundary = candidates[0]
+    const keepMods = new Set([...boundary.wrappers.map((w) => w.replace(/.svelte$/, '')), boundary.svelte.replace(/.svelte$/, '')])
+    let cut = 0
+    while (cut < __mountedChain.length && keepMods.has(__mountedChain[cut].mod) && cut < boundary.wrappers.length) cut++
+    return cut
+  } catch { return -1 }
+}
+function __renderErrorInto(target, pathname, error, envelope, hydrating = false, only = null) {
+  const hit = __matchRoute(pathname)
+  let candidates = only ? [only] : selectErrorBoundaries(ERROR_BOUNDARIES, hit?.route.mod ?? null, pathname)
   const marker = target.getAttribute?.('data-swelte-error-boundary')
   if (hydrating && marker) {
     const selected = candidates.findIndex((boundary) => encodeURIComponent(boundary.svelte) === marker)
@@ -411,13 +646,26 @@ function __renderError(target, pathname, error, envelope, hydrating = false) {
       return true
     } catch (failure) {
       if (hydrating) throw failure
-      target.textContent = ''
+      try { target.textContent = '' } catch {}
     }
   }
   return false
 }
 export async function mountSwelteRoute(target, pathname, errorProps = undefined) {
 	if (errorProps?.error) {
+		// Errors cut at the boundary: keep mounted levels above the cut, remount
+		// from the cut into its outlet (no full teardown when possible).
+		const cut = __errorCut(errorProps, pathname)
+		if (cut >= 0 && __mountedChain.length) {
+			const keep = __mountedChain.slice(0, cut)
+			if (!__renderErrorInto(keep.length ? keep[keep.length - 1].slot ?? target : target, pathname, errorProps.error, errorProps)) target.textContent = errorProps.error.message
+			else {
+				for (const d of __mountedChain.slice(cut).reverse()) { try { unmount(d.instance) } catch {} }
+				__mountedChain = keep
+				__mountedRoots = keep.map((l) => l.instance)
+			}
+			return { params: errorProps.params ?? {}, path: null }
+		}
 		__teardownMounted()
 		target.textContent = ''
 		if (!__renderError(target, pathname, errorProps.error, errorProps)) target.textContent = errorProps.error.message
@@ -430,66 +678,35 @@ export async function mountSwelteRoute(target, pathname, errorProps = undefined)
 	for (const r of ROUTES) {
 		const params = matchSegs(r.path, path)
 		if (!params) continue
-		const __rc = await __swelteResolveRoute(r)
-		const __page = __rc.page
-		const __wraps = __rc.wrappers
+		const chain = await __resolveChain(r)
 		errorProps = await __prepareData(r, errorProps, params, pathname)
-		__levelProps = []
 		__publish(r, errorProps, pathname, params)
-		// Leaf-first: page mounts into host[0]; each wrapper mounts with \`children\`
-		// as a Snippet appending the inner host — leaf renders inside wrapper
-		// nav/chrome with no manual import in +page.svelte.
-	// Client mounts merge preloaded JSON into leaf props (same shape as SSR props).
-	const leafData = (errorProps && typeof errorProps === 'object' && errorProps.data && typeof errorProps.data === 'object') ? errorProps.data : {}
-	const leafProps = __props(r, errorProps, params, r.mod, true)
-	const build = (swapHost) => {
-		const hosts = [document.createElement('div')]
-		const pageInst = mount(__page, { target: hosts[0], props: leafProps })
-		const wrapInsts = []
-		for (let i = r.wrappers.length - 1; i >= 0; i--) {
-			const host = document.createElement('div')
-			const inner = hosts[hosts.length - 1]
-			const snip = (anchor) => { anchor.before(inner) }
-			const wrapperProps = __props(r, errorProps, params, r.wrapperMods[i], false)
-			wrapperProps.children = snip
-			wrapInsts.push(mount(__wraps[i], { target: host, props: wrapperProps }))
-			hosts.push(host)
+		// Diff old vs new chain by mod + resolved component; reuse the common
+		// prefix instances and build only the changed suffix staged off-DOM.
+		// Param-only navigations hit keep === full length: zero mounts/unmounts,
+		// only an in-place prop patch in __swapSuffix.
+		const mods = chain.mods
+		const comps = chain.comps
+		const want = mods.map((mod, i) => ({ mod, comp: comps[i] }))
+		const old = __mountedChain.map((l) => ({ mod: l.mod, comp: l.comp }))
+		const keep = swelteCommonPrefix(old, want)
+		// Survivor records keep their live props objects (patch in place);
+		// suffix records carry fresh props for the staged mount.
+		const newRecords = []
+		const survivors = []
+		for (let i = 0; i < keep; i++) {
+			const link = __mountedChain[i]
+			survivors.push({ r, props: link.props, mod: mods[i], leaf: i === mods.length - 1, params, envelope: errorProps, comp: comps[i], slot: link.slot ?? null, host: link.host ?? null, instance: link.instance ?? null })
 		}
-		swapHost.appendChild(hosts[hosts.length - 1])
-		return [pageInst, ...wrapInsts]
-	}
-	if (target.childNodes.length === 0) {
-		// Cold boot (empty #app): mount directly, no swap needed.
-		const host = document.createElement('div')
-		let insts = null
-		flushSync(() => {
-			insts = build(host)
-			const next = host.firstChild
-			if (next) target.appendChild(next)
-		})
-		__mountedRoots = Array.isArray(insts) ? insts.flat() : [insts]
-	} else {
-		// Client navigation: build off-DOM, then swap atomically.
-		// Teardown the old tree FIRST inside the same flushSync (old
-		// effects destroyed before the new tree mounts), so the old page's
-		// each-block commit callbacks can't fire while the new page's async
-		// boundary tracker is live — that overlap is the /router/live
-		// await_reactivity_loss source (both batches null + stale each read).
-		const host = document.createElement('div')
-		const oldRoots = __mountedRoots
-		__mountedRoots = []
-		const insts = build(host)
-		const next = host.firstChild
-		flushSync(() => {
-			for (const o of oldRoots) { try { unmount(o) } catch {} }
-			if (next) {
-				target.insertBefore(next, target.firstChild)
-				while (target.childNodes.length > 1) target.removeChild(target.lastChild)
-			}
-		})
-		__mountedRoots = Array.isArray(insts) ? insts.flat() : [insts]
-	}
-	return { params, path: r.path }
+		const pending = []
+		for (let i = keep; i < mods.length; i++) {
+			const leaf = i === mods.length - 1
+			const props = createProps(__propsValue(r, errorProps, params, mods[i], leaf))
+			pending.push({ r, props, mod: mods[i], leaf, params, comp: comps[i], envelope: errorProps, instance: null })
+			newRecords.push(pending[pending.length - 1])
+		}
+		__swapSuffix(target, __mountedChain, survivors, pending, pending)
+		return { params, path: r.path }
 	}
 	__teardownMounted()
 	target.textContent = ''
@@ -527,6 +744,10 @@ export async function mountSwelteRoute(target, pathname, errorProps = undefined)
 // directly on the snippet anchor. Svelte's hydration cursor is already
 // positioned at the SSR slot, so every level adopts its SSR DOM and the
 // leaf page takes over without remount. Falls back to mount on mismatch.
+// Hydration produces per-level outlet tracking identical in shape to
+// mountSwelteRoute (hosts/slots null: SSR DOM adopted in place, so the first
+// client navigation with a surviving prefix takes the full-mount path and no
+// hydration-fallback event fires for a chain that agrees).
 export async function hydrateSwelteRoute(target, pathname, errorProps = undefined) {
 	const hydrationTarget = target.firstElementChild?.getAttribute('data-swelte-ssr') === '1' ? target.firstElementChild : target
 	try {
@@ -551,25 +772,30 @@ export async function hydrateSwelteRoute(target, pathname, errorProps = undefine
 				// children snippet, down to the leaf page. Each level runs
 				// while Svelte's hydration cursor sits on its SSR slot, so
 				// the whole tree adopts SSR DOM instead of remounting.
-				const leafData = (errorProps && typeof errorProps === 'object' && errorProps.data && typeof errorProps.data === 'object') ? errorProps.data : {}
-				const leafExtra = (errorProps && typeof errorProps === 'object' && !errorProps.data) ? errorProps : {}
-				const leafProps = __props(r, errorProps, params, r.mod, true)
+				const leafProps = __trackLevel(r, createProps(__propsValue(r, errorProps, params, r.mod, true)), r.mod, true, params)
 				const __rc0 = await __swelteResolveRoute(r)
 				let child = (anchor) => { __rc0.page(anchor, leafProps) }
 				for (let i = r.wrappers.length - 1; i >= 1; i--) {
 					const Wrap = __rc0.wrappers[i]
 					const inner = child
-					const props = __props(r, errorProps, params, r.wrapperMods[i], false)
+					const props = __trackLevel(r, createProps(__propsValue(r, errorProps, params, r.wrapperMods[i], false)), r.wrapperMods[i], false, params)
 					props.children = inner
 					child = (anchor) => { Wrap(anchor, props) }
 				}
-				const props = __props(r, errorProps, params, r.wrapperMods[0], false)
+				const props = __trackLevel(r, createProps(__propsValue(r, errorProps, params, r.wrapperMods[0], false)), r.wrapperMods[0], false, params)
 				props.children = child
-				__mountedRoots = [hydrate(__rc0.wrappers[0], { target: hydrationTarget, props, recover: false })]
+				const __mods0 = [...r.wrapperMods, r.mod]
+				const __comps0 = [...__rc0.wrappers, __rc0.page]
+				const __inst0 = hydrate(__rc0.wrappers[0], { target: hydrationTarget, props, recover: false })
+				__mountedRoots = [__inst0]
+				__mountedChain = __mods0.map((mod, i) => ({ mod, comp: __comps0[i], props: __levelProps[i]?.props ?? null, instance: i === 0 ? __inst0 : null, host: null, slot: null }))
 				return { params, path: r.path, hydrated: true }
 			}
 			const __rc1 = await __swelteResolveRoute(r)
-			__mountedRoots = [hydrate(__rc1.page, { target: hydrationTarget, props: __props(r, errorProps, params, r.mod, true), recover: false })]
+			const __leaf1 = __trackLevel(r, createProps(__propsValue(r, errorProps, params, r.mod, true)), r.mod, true, params)
+			const __inst1 = hydrate(__rc1.page, { target: hydrationTarget, props: __leaf1, recover: false })
+			__mountedRoots = [__inst1]
+			__mountedChain = [{ mod: r.mod, comp: __rc1.page, props: __leaf1, instance: __inst1, host: null, slot: null }]
 			return { params, path: r.path, hydrated: true }
 		}
 		if (__renderError(hydrationTarget, pathname, errorProps ?? { status: 404, message: 'not found' }, errorProps, true)) {
@@ -706,6 +932,14 @@ async function __navigateTo(pathname, opts) {
 	if (!opts.refresh) {
 		if (!opts.navigation) ++__pageNavigationId
 		__pendingNavigation = navigation
+		if (!opts.popstate) {
+			// Snapshot window scroll into history before leaving, so popstate
+			// can restore it. Layout-inner scrollables are never captured.
+			try {
+				const st = history.state && typeof history.state === 'object' ? history.state : {}
+				history.replaceState({ ...st, 'swelte:scroll': typeof window !== 'undefined' ? window.scrollY : 0 }, '')
+			} catch { /* history snapshot is advisory */ }
+		}
 	}
 	try { return await __navigateToInner(pathname, { ...opts, navigation }) }
 	finally { if (__pendingNavigation === navigation) __pendingNavigation = 0 }
@@ -763,9 +997,7 @@ async function __navigateToInner(pathname, opts) {
 		__publish(hit.route, envelope, pathname, hit.params, __routerMounted.state)
 		flushSync(() => {
 			for (const record of __levelProps) {
-				const next = __propsValue(record.r, envelope, hit.params, record.mod, record.leaf)
-				for (const key of Object.keys(record.props)) if (key !== 'children' && !(key in next)) delete record.props[key]
-				Object.assign(record.props, next)
+				__patchPropsInPlace(record.props, __propsValue(record.r, envelope, hit.params, record.mod, record.leaf))
 			}
 		})
 		__setNavigating(null)
@@ -774,6 +1006,19 @@ async function __navigateToInner(pathname, opts) {
 	const out = await mountSwelteRoute(target, pathname, envelope ?? undefined)
 	const popState = opts && typeof opts === 'object' ? opts.popstate : undefined
 	__publish(hit.route, envelope, pathname, out.params ?? hit.params, popState)
+	// Window-only scroll policy (router never touches layout-inner scroll):
+	// hash → scroll to the anchor; noscroll → keep; popstate → restore from
+	// the history snapshot; otherwise scroll window to top.
+	if (!opts.popstate) {
+		try {
+			if (opts.noscroll) { /* keep window position */ }
+			else if (destination.hash) {
+				const el = document.getElementById(decodeURIComponent(destination.hash.slice(1)))
+				if (el) el.scrollIntoView()
+			}
+			else if (typeof window !== 'undefined') window.scrollTo(0, 0)
+		} catch { /* scroll is advisory, never fails navigation */ }
+	}
 	__setNavigating(null)
 	await __runGuards('after', { from, to: __routerMounted })
 }
@@ -840,7 +1085,18 @@ export function initSwelteRouter(target) {
 		e.preventDefault()
 		goto(href, gotoOptsFor(a, href))
 	}
-	const onPop = () => { __swelteRestore(history.state); __navigateTo(location.pathname + location.search + location.hash, { popstate: __sweltePageStateOf(history.state, undefined) }) }
+	const onPop = () => {
+		__swelteRestore(history.state)
+		const restore = history.state && typeof history.state === 'object' ? history.state['swelte:scroll'] : undefined
+		__navigateTo(location.pathname + location.search + location.hash, { popstate: __sweltePageStateOf(history.state, undefined) }).then(() => {
+			// Back/forward restores the window position; the router never
+			// touches layout-inner scroll containers (docs menu keeps its own).
+			try {
+				if (typeof restore === 'number') window.scrollTo(0, restore)
+			} catch { /* scroll is advisory */ }
+		})
+	}
+	try { if (typeof history !== 'undefined' && 'scrollRestoration' in history) history.scrollRestoration = 'manual' } catch {}
 	window.addEventListener('pointerover', onHover)
 	window.addEventListener('click', onClick)
 	window.addEventListener('popstate', onPop)

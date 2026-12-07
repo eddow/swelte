@@ -7,9 +7,9 @@
 // and build augmentation.
 
 import type { SweltePlugin } from '@swelte/core/vite'
-import { SWELTE_JSON_FIELD_V } from './json-field-v.js'
 import { swelte as coreSwelte } from '@swelte/core/vite'
 import type { Plugin } from 'vite'
+import { SWELTE_JSON_FIELD_V } from './json-field-v.js'
 
 export interface SsrQjsOptions {
 	compat?: 'none' | 'sveltekit'
@@ -63,7 +63,7 @@ export const ssrPlugin: SweltePlugin = {
 	}
 	return (os.getenv_opt('SWELTE_SSR_URL') or { '' }).len > 0
 }`,
-			swelte_render_detailed: SWELTE_JSON_FIELD_V + `
+			swelte_render_detailed: `${SWELTE_JSON_FIELD_V}
 
 fn swelte_render_detailed(route string, props_json string) (string, bool, string) {
 	// Adapter-owned: embedded QJS first (prod bridge compiles in when

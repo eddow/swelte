@@ -4,8 +4,8 @@ import { resolveV } from '../toolchain.js'
 import { writeIfChanged } from './fs.js'
 import { parseVFile } from './parse.js'
 import { wasmParamKind, wasmReturnKind } from './stubs.js'
-import { compileEmscriptenWasm } from './wasm-emscripten.js'
 import type { RpcFn } from './types.js'
+import { compileEmscriptenWasm } from './wasm-emscripten.js'
 
 let vBin = ''
 
@@ -14,8 +14,10 @@ export function exportWasmFunctions(source: string, names: string[]): string {
 		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`invalid WASM export ${name}`)
 		const pattern = new RegExp(`(^[\\t ]*)(pub[\\t ]+fn[\\t ]+${name}[\\t ]*\\()`, 'm')
 		if (!pattern.test(source)) throw new Error(`WASM export function missing: ${name}`)
-		source = source.replace(pattern, (_full, indent: string, decl: string) =>
-			`${indent}@[export: '${name}']\n${indent}${decl}`)
+		source = source.replace(
+			pattern,
+			(_full, indent: string, decl: string) => `${indent}@[export: '${name}']\n${indent}${decl}`
+		)
 	}
 	return source
 }
@@ -44,7 +46,6 @@ export function wasmBlockedImports(src: string): string[] {
 				top === 'x'
 			) {
 				blocked.push(mod)
-				continue
 			}
 		}
 	}
@@ -97,9 +98,21 @@ export function compileNpmVModuleWasm(
 	// directory containing the entry file, while the wasm itself can live in
 	// the nested dev cache matching its browser URL.
 	const keepV = join(moduleRoot, `.${moduleImport.replace(/[^A-Za-z0-9_]/g, '_')}.compile.v`)
-	writeIfChanged(keepV, exportWasmFunctions(compiled, fns.map((fn) => fn.name)))
+	writeIfChanged(
+		keepV,
+		exportWasmFunctions(
+			compiled,
+			fns.map((fn) => fn.name)
+		)
+	)
 	if (!vBin) vBin = resolveV(import.meta.url)
-	compileEmscriptenWasm({ vBin, entryV: keepV, outWasm, exports: fns.map((fn) => fn.name), moduleRoot })
+	compileEmscriptenWasm({
+		vBin,
+		entryV: keepV,
+		outWasm,
+		exports: fns.map((fn) => fn.name),
+		moduleRoot,
+	})
 	const size = statSync(outWasm).size
 	writeIfChanged(
 		outWasm.replace(/\.wasm$/, '.wasm.map'),
@@ -177,9 +190,21 @@ return unsafe { malloc(if n <= 0 { 1 } else { n }) }
 	const stem = mod.split('/').pop() as string
 	const keepV = join(dirname(outWasm), `${stem}.compile.v`)
 	const mapFile = outWasm.replace(/\.wasm$/, '.wasm.map')
-	writeIfChanged(keepV, exportWasmFunctions(compiled, fns.map((fn) => fn.name)))
+	writeIfChanged(
+		keepV,
+		exportWasmFunctions(
+			compiled,
+			fns.map((fn) => fn.name)
+		)
+	)
 	if (!vBin) vBin = resolveV(import.meta.url)
-	compileEmscriptenWasm({ vBin, entryV: keepV, outWasm, exports: fns.map((fn) => fn.name), moduleRoot })
+	compileEmscriptenWasm({
+		vBin,
+		entryV: keepV,
+		outWasm,
+		exports: fns.map((fn) => fn.name),
+		moduleRoot,
+	})
 	const size = statSync(outWasm).size
 	writeIfChanged(
 		mapFile,

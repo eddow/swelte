@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { stubSdkImports } from '../../ssr-qjs/dist/ssr.js'
 import { deserialize, isFail, isPageData, isPageError, loadPage, SwelteRpcError } from './sdk.js'
+import { swelteCommonPrefix } from './vite/client-router.js'
 import {
 	loadServerHooks,
 	parseVFile,
@@ -119,9 +120,47 @@ describe('Bunch1', () => {
 		await plug.buildStart?.()
 		const entry = readFileSync(join(root, '.swelte', 'entry-main.ts'), 'utf8')
 		assert.ok(entry.includes('mountSwelteRoute(target, url, initial)'), entry.slice(-800))
-		assert.ok(!entry.includes('hydrateSwelteRoute(target'), 'core entry never calls hydrate (adapter-owned)')
+		assert.ok(
+			!entry.includes('hydrateSwelteRoute(target'),
+			'core entry never calls hydrate (adapter-owned)'
+		)
 		const dts = readFileSync(join(root, '.swelte', 'entry-main.d.ts'), 'utf8')
 		assert.ok(dts.includes('errorProps?: unknown'), dts.slice(0, 400))
+	})
+
+	it('layout-preserving routing: swelteCommonPrefix diffs chains by mod + component', () => {
+		// Shared wrapper: /guide/rpc → /guide/types keeps the root layout.
+		const wrap = {}
+		const rpc = {}
+		// eslint-disable-next-line @typescript-eslint/no-unused-vars
+		const _types = {}
+		const oldChain = [
+			{ mod: '+route', comp: wrap },
+			{ mod: 'guide/rpc', comp: rpc },
+		]
+		const next = [
+			{ mod: '+route', comp: wrap },
+			{ mod: 'guide/types', comp: {} },
+		]
+		assert.equal(swelteCommonPrefix(oldChain, next), 1)
+		// Param-only: identical chain → full reuse, zero mounts/unmounts.
+		assert.equal(
+			swelteCommonPrefix(
+				oldChain,
+				oldChain.map((l) => ({ ...l }))
+			),
+			2
+		)
+		// Disjoint routes: nothing shared.
+		assert.equal(
+			swelteCommonPrefix(oldChain, [
+				{ mod: 'other/+route', comp: {} },
+				{ mod: 'other/page', comp: {} },
+			]),
+			0
+		)
+		// Same mod, different resolved component (chunk re-resolution): no reuse.
+		assert.equal(swelteCommonPrefix(oldChain, [{ mod: '+route', comp: {} }, oldChain[1]]), 0)
 	})
 
 	it('route groups strip; group-only +page claims / (one-file-per-URL)', () => {

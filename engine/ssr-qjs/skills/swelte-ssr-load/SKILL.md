@@ -30,6 +30,19 @@ Pending navigation takes priority over refresh; stale/aborted action results
 cannot publish after an awaited refresh. These are response/commit guards,
 not rollback of server-side work.
 
+## Client navigation (layout-preserving)
+
+Client-side `goto()`/link navigations diff the old vs new route chain and keep
+the longest common component prefix mounted: shared `+route.svelte` instances do
+not re-run `onMount`/`onDestroy`, `$state` and DOM (including layout-inner scroll)
+survive, only props update in place. Param-only navigations mount nothing.
+All `load` levels still re-run on every navigation — only mounting is diffed.
+Layout components must use `$effect`/guards/page-store subscriptions, not
+`onMount`, for per-navigation work (active-link tracking, scroll, fetches).
+Scroll is window-only: plain links scroll to top, `data-swelte-noscroll` keeps
+position, hashes scroll to anchors, back/forward restores the saved window
+position; the router never touches layout-inner scroll containers.
+
 Initial paint data comes from a `load` fn; interaction data comes from stubs.
 
 ```v

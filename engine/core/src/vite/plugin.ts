@@ -846,8 +846,11 @@ ${list(st.fields, (fld) => `\t${fld.name}${fld.optional ? '?' : ''}: ${fld.tstyp
 					let fresh = existsSync(outWasm) && existsSync(outWasm.replace(/\.wasm$/, '.js'))
 					if (fresh) {
 						const builtAt = statSync(outWasm).mtimeMs
-						fresh = sources.every((file) => statSync(file).mtimeMs <= builtAt) &&
-							readFileSync(outWasm.replace(/\.wasm$/, '.js'), 'utf8').includes('Module["_swelte_alloc"]')
+						fresh =
+							sources.every((file) => statSync(file).mtimeMs <= builtAt) &&
+							readFileSync(outWasm.replace(/\.wasm$/, '.js'), 'utf8').includes(
+								'Module["_swelte_alloc"]'
+							)
 					}
 					if (!fresh) {
 						try {
@@ -1491,9 +1494,12 @@ ${list(st.fields, (fld) => `\t${fld.name}${fld.optional ? '?' : ''}: ${fld.tstyp
 							const outWasm = join(devWasmDirFor(root), `${mod}.wasm`)
 							let fresh = false
 							try {
-								fresh = statSync(outWasm).mtimeMs >= statSync(f).mtimeMs &&
+								fresh =
+									statSync(outWasm).mtimeMs >= statSync(f).mtimeMs &&
 									existsSync(outWasm.replace(/\.wasm$/, '.js')) &&
-									readFileSync(outWasm.replace(/\.wasm$/, '.js'), 'utf8').includes('Module["_swelte_alloc"]')
+									readFileSync(outWasm.replace(/\.wasm$/, '.js'), 'utf8').includes(
+										'Module["_swelte_alloc"]'
+									)
 							} catch {
 								/* missing */
 							}
@@ -2574,7 +2580,10 @@ export declare const dev: boolean
 							if (existsSync(fp)) {
 								const buf = readFileSync(fp)
 								res.statusCode = 200
-								res.setHeader('content-type', ext === '.wasm' ? 'application/wasm' : 'text/javascript')
+								res.setHeader(
+									'content-type',
+									ext === '.wasm' ? 'application/wasm' : 'text/javascript'
+								)
 								res.setHeader('cache-control', 'no-store')
 								res.end(buf)
 								return
@@ -2776,14 +2785,21 @@ pub fn swelte_alloc(n int) &u8 {
 						const tmpWasm = join(resolve(root, outDir), `.${prodWasmName}`)
 						if (!vBin) vBin = resolveV(import.meta.url)
 						const { jsPath } = compileEmscriptenWasm({
-							vBin, entryV: tmpEntry, outWasm: tmpWasm, exports: [...seenFns],
+							vBin,
+							entryV: tmpEntry,
+							outWasm: tmpWasm,
+							exports: [...seenFns],
 							moduleRoot: join(resolve(root, outDir)),
 						})
 						const bytes = readFileSync(tmpWasm)
 						const ref = this.emitFile({ type: 'asset', name: prodWasmName, source: bytes })
 						const fileName = this.getFileName(ref)
 						wasmAsset = fileName.startsWith('/') ? fileName : `/${fileName}`
-						const jsRef = this.emitFile({ type: 'asset', name: 'app_lib.js', source: readFileSync(jsPath) })
+						const jsRef = this.emitFile({
+							type: 'asset',
+							name: 'app_lib.js',
+							source: readFileSync(jsPath),
+						})
 						const jsFileName = this.getFileName(jsRef)
 						wasmModuleAsset = jsFileName.startsWith('/') ? jsFileName : `/${jsFileName}`
 						// Bundle name map (stays in .swelte/, never emitted):
@@ -2816,8 +2832,10 @@ pub fn swelte_alloc(n int) &u8 {
 						for (const [id, info] of Object.entries(bundle)) {
 							if (id.endsWith('.js') && info.type === 'chunk') {
 								info.code = info.code
-									.split(`/assets/${prodWasmName}`).join(`/${fileName}`)
-									.split('/assets/app_lib.js').join(`/${jsFileName}`)
+									.split(`/assets/${prodWasmName}`)
+									.join(`/${fileName}`)
+									.split('/assets/app_lib.js')
+									.join(`/${jsFileName}`)
 							}
 						}
 						try {
@@ -2846,7 +2864,8 @@ pub fn swelte_alloc(n int) &u8 {
 						bundle as unknown as Record<string, { type?: string; fileName?: string }>
 					)
 					if (wasmAsset !== null && !precache.includes(wasmAsset)) precache.push(wasmAsset)
-					if (wasmModuleAsset !== null && !precache.includes(wasmModuleAsset)) precache.push(wasmModuleAsset)
+					if (wasmModuleAsset !== null && !precache.includes(wasmModuleAsset))
+						precache.push(wasmModuleAsset)
 					// Offline fallback page (item 5): only precached when
 					// configured AND the prerender pass wrote it. Shell +
 					// immutable assets stay cached; API/SSE network-only.

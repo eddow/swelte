@@ -691,7 +691,10 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		const entry = readFileSync(join(root, '.swelte', 'entry-main.ts'), 'utf8')
 		assert.ok(entry.includes("from './routes.js'"), 'entry must route through routes.js')
 		// Core SSR-blind: mount-only boot; hydration is adapter-owned.
-		assert.ok(!entry.includes('hydrateSwelteRoute(target'), 'core entry must not hydrate (adapter-owned)')
+		assert.ok(
+			!entry.includes('hydrateSwelteRoute(target'),
+			'core entry must not hydrate (adapter-owned)'
+		)
 		assert.ok(entry.includes('mountSwelteRoute'), 'entry must mount SPA shell')
 		assert.ok(entry.includes('initSwelteRouter'), 'entry must boot the client router')
 		// lib stub points at the dev per-module wasm url (prod bundle swaps in generateBundle)
@@ -845,13 +848,39 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 				js.includes('flushSync(() => unmount(inst))'),
 				'teardown must run inside flushSync (no batch-null commit window)'
 			)
-			const navSwap = js.slice(js.indexOf('// Client navigation: build off-DOM'))
-			const teardownIdx = navSwap.indexOf('for (const o of oldRoots)')
-			const insertIdx = navSwap.indexOf('target.insertBefore(next, target.firstChild)')
+			// Layout-preserving routing: suffix swaps tear down the doomed tail
+			// leaf-first inside one flushSync.
 			assert.ok(
-				teardownIdx >= 0 && insertIdx >= 0 && teardownIdx < insertIdx,
-				'navigation swap must tear down the old tree BEFORE inserting the new one'
+				js.includes('function swelteCommonPrefix('),
+				'chain-diff helper must be embedded in routes.js'
 			)
+			assert.ok(js.includes('__mountedChain'), 'router must track the mounted chain')
+			assert.ok(js.includes('function __swapSuffix('), 'suffix swap must exist')
+			assert.ok(
+				js.includes('function __mountLevelTree('),
+				'per-level outlet mount helper must exist'
+			)
+			assert.ok(js.includes('data-swelte-outlet'), 'outlets must be addressable slots')
+			assert.ok(
+				js.includes('__patchPropsInPlace'),
+				'survivors must patch props in place (no remount)'
+			)
+			// Loads re-run for every level on navigation (mounts diffed, not skipped).
+			assert.ok(
+				js.includes('errorProps = await __prepareData(r, errorProps, params, pathname)'),
+				'navigation must re-run loads for every level'
+			)
+			// Window-only scroll policy: plain goto resets, noscroll keeps, hash
+			// anchors scroll, popstate restores, layout-inner never touched.
+			assert.ok(js.includes('window.scrollTo(0, 0)'), 'plain goto must reset window scroll')
+			assert.ok(js.includes('opts.noscroll'), 'noscroll must be honored')
+			assert.ok(
+				js.includes("history.scrollRestoration = 'manual'"),
+				'popstate must restore manually'
+			)
+			assert.ok(js.includes('swelte:scroll'), 'window scroll must be snapshotted')
+			// Error boundary cuts keep levels above the boundary.
+			assert.ok(js.includes('__errorCut'), 'errors must cut at the boundary')
 			// 5. Click interception skips non-SPA triggers.
 			assert.ok(js.includes('download'), 'router must skip download links')
 			assert.ok(js.includes('data-swelte-reload'), 'router must honor the full-reload escape hatch')
@@ -875,7 +904,7 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		const disp = readFileSync(join(root, '.swelte', 'routes', 'server_gen.v'), 'utf8')
 		assert.ok(disp.includes('pub fn swelte_no_ssr('), 'no-ssr predicate emitted')
 		const js = readFileSync(join(root, '.swelte', 'routes.js'), 'utf8')
-		assert.ok(js.includes('leafData'), 'mount merges preloaded JSON into leaf props')
+		assert.ok(js.includes('__propsValue'), 'mount merges preloaded JSON into leaf props')
 		assert.ok(js.includes('__swelteRoutes'), 'router handle published for sdk goto()')
 	})
 
@@ -892,7 +921,10 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		// Core emits the always-false stub (SSR-blind: nothing to opt out of).
 		assert.ok(disp.includes('pub fn swelte_no_ssr('), 'no-ssr stub emitted')
 		const stubBody = disp.slice(disp.indexOf('pub fn swelte_no_ssr('))
-		assert.ok(!stubBody.slice(0, stubBody.indexOf('pub fn swelte_no_csr(')).includes('return true'), 'core collects no per-route opt-outs')
+		assert.ok(
+			!stubBody.slice(0, stubBody.indexOf('pub fn swelte_no_csr(')).includes('return true'),
+			'core collects no per-route opt-outs'
+		)
 		const mani = JSON.parse(readFileSync(join(root, '.swelte', 'ssr-manifest.json'), 'utf8'))
 		const nojs = (mani.routes as { route: string; ssr: boolean; hasUniversalLoad: unknown }[]).find(
 			(r) => r.route === '/nojs'
@@ -932,7 +964,10 @@ describe('item 11 — codegen golden project (sample-overlay variant + routes.js
 		// No top-level await (es2020 build target) — boot is a called fn.
 		const entry = readFileSync(join(root, '.swelte', 'entry-main.ts'), 'utf8')
 		assert.ok(entry.includes('await mountSwelteRoute'), 'entry must await mount')
-		assert.ok(!entry.includes('hydrateSwelteRoute(target'), 'core entry stays mount-only (adapter owns hydrate)')
+		assert.ok(
+			!entry.includes('hydrateSwelteRoute(target'),
+			'core entry stays mount-only (adapter owns hydrate)'
+		)
 		assert.ok(entry.includes('function __swelteBoot()'), 'boot must be a called fn')
 	})
 

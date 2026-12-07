@@ -428,7 +428,9 @@ async function loadEmscripten(wasmUrl: string, moduleUrl: string): Promise<Emscr
 			const imported = (await import(/* @vite-ignore */ moduleUrl)) as {
 				default: (options: { locateFile: (path: string) => string }) => Promise<EmscriptenModule>
 			}
-			const ex = await imported.default({ locateFile: (path) => path.endsWith('.wasm') ? wasmUrl : path })
+			const ex = await imported.default({
+				locateFile: (path) => (path.endsWith('.wasm') ? wasmUrl : path),
+			})
 			ex.__vinit(0, 0)
 			return ex
 		})()
@@ -455,15 +457,30 @@ async function callEmscripten<TResult>(
 	} catch (error) {
 		const fallback = libFallbacks.get(bare)
 		if (fallback) return fallback((args ?? {}) as Record<string, unknown>) as TResult
-		throw new SwelteRpcError(wasmUrl, bare, 0, {
-			error: error instanceof Error ? error.message : String(error), kind: 'load', fn: bare, path: wasmUrl,
-		}, '')
+		throw new SwelteRpcError(
+			wasmUrl,
+			bare,
+			0,
+			{
+				error: error instanceof Error ? error.message : String(error),
+				kind: 'load',
+				fn: bare,
+				path: wasmUrl,
+			},
+			''
+		)
 	}
 	const target = ex[`_${bare}`]
 	if (typeof target !== 'function') {
 		const fallback = libFallbacks.get(bare)
 		if (fallback) return fallback((args ?? {}) as Record<string, unknown>) as TResult
-		throw new SwelteRpcError(wasmUrl, bare, 0, { error: 'unknown fn', kind: 'export', fn: bare, path: wasmUrl }, '')
+		throw new SwelteRpcError(
+			wasmUrl,
+			bare,
+			0,
+			{ error: 'unknown fn', kind: 'export', fn: bare, path: wasmUrl },
+			''
+		)
 	}
 	const call = target as (...argv: number[]) => number | undefined
 	const descriptors: number[] = []
@@ -514,11 +531,24 @@ async function callEmscripten<TResult>(
 		if (error instanceof SwelteRpcError) throw error
 		const message = error instanceof Error ? error.message : String(error)
 		const kind = /out of memory|allocation failed/i.test(message)
-			? 'oom' : error instanceof WebAssembly.RuntimeError ? 'trap' : 'abi'
-		throw new SwelteRpcError(wasmUrl, bare, 0, {
-			error: message, kind, fn: bare, path: wasmUrl,
-			pages: ex.HEAPU8.byteLength / 65536, argBytes,
-		}, '')
+			? 'oom'
+			: error instanceof WebAssembly.RuntimeError
+				? 'trap'
+				: 'abi'
+		throw new SwelteRpcError(
+			wasmUrl,
+			bare,
+			0,
+			{
+				error: message,
+				kind,
+				fn: bare,
+				path: wasmUrl,
+				pages: ex.HEAPU8.byteLength / 65536,
+				argBytes,
+			},
+			''
+		)
 	} finally {
 		for (const ptr of descriptors) ex._free(ptr)
 		if (rp) ex._free(rp)

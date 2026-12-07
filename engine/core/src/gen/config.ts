@@ -512,7 +512,13 @@ export function renderHarness(
 		 *  hub module so `swelte_sse_produce` can own subscriptions. */
 		roomSse?: boolean
 	},
-	fragments?: { imports?: string; main?: string; mainInner?: string; shutdown?: string; patch?: Record<string, string> }[]
+	fragments?: {
+		imports?: string
+		main?: string
+		mainInner?: string
+		shutdown?: string
+		patch?: Record<string, string>
+	}[]
 ): string {
 	const file = join(templatesDir(fromUrl), 'harness', 'server.v')
 	let src = readFileSync(file, 'utf8')

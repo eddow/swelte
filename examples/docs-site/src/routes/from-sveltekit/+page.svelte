@@ -191,7 +191,11 @@ import DocsNav from '#lib/DocsNav.svelte'
 		renders bare; <code>'admin'</code> keeps wrappers down to
 		<code>admin</code>; <code>true</code> pins the full chain back on. Composition-only — skipped
 		wrappers' <code>@&#91;load]</code>/<code>@&#91;before]</code>/<code>@&#91;after]</code>
-		still run.
+		still run. Navigations sharing wrappers keep the common prefix mounted (SvelteKit-style: no
+		<code>onMount</code>/<code>onDestroy</code> re-run, DOM/scroll survive); param-only navigations
+		mount nothing. All loads re-run on every navigation; only mounting is diffed. Scroll is
+		window-only: plain links scroll to top, <code>...-noscroll</code> keeps position, hashes scroll
+		to anchors, back/forward restores the window position.
 	</li>
 </ul>
 
