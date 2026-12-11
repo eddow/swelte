@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/eddow/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
+</p>
+
 # `@swelte/ssr-qjs`
 
 [![npm version](https://img.shields.io/npm/v/@swelte/ssr-qjs.svg)](https://www.npmjs.com/package/@swelte/ssr-qjs)

@@ -1,7 +1,11 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/eddow/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
+</p>
+
 # `@swelte/qjs`
 
 [![npm version](https://img.shields.io/npm/v/@swelte/qjs.svg)](https://www.npmjs.com/package/@swelte/qjs)
-[![npm downloads](https://img.shields.io/npm/d/npm/dm/@swelte/qjs.svg)](https://www.npmjs.com/package/@swelte/qjs)
+[![npm downloads](https://img.shields.io/npm/dm/@swelte/qjs.svg)](https://www.npmjs.com/package/@swelte/qjs)
 [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/emedware)
 
 > 📚 [Documentation](https://swelte.emedware.dev/)

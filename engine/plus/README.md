@@ -1,4 +1,14 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/eddow/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
+</p>
+
 # `@swelte/plus` — jobs scheduler + embedded SQLite/KV + rooms/sockets plugins
+
+[![npm version](https://img.shields.io/npm/v/@swelte/plus.svg)](https://www.npmjs.com/package/@swelte/plus)
+[![npm downloads](https://img.shields.io/npm/dm/@swelte/plus.svg)](https://www.npmjs.com/package/@swelte/plus)
+[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/emedware)
+
+> 📚 [Documentation](https://swelte.emedware.dev/)
 
 Explicit registration — no builtins. SQLite/KV + `migrate` live here since
 §3 box 2 (`dbPlugin`); rooms/hub + `@[ws]`/room-SSE dispatch live here since
