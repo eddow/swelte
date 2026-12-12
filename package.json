@@ -21,7 +21,6 @@
     "test:dogfood:postgres": "node scripts/test-dogfood.mjs --postgres-managed",
     "prepare:dogfood": "npm run package --prefix fixtures/dogfood/sample-lib && npm install --prefix fixtures/dogfood/app --ignore-scripts --offline --no-audit --no-fund --package-lock=false && node scripts/prepare-dogfood.mjs",
     "measure:dogfood": "node scripts/measure-dogfood.mjs",
-    "version:sync": "node scripts/sync-version.mjs",
     "version:patch": "node scripts/sync-version.mjs patch",
     "version:line-cut": "node scripts/sync-version.mjs line-cut",
     "version:plan": "node scripts/sync-version.mjs plan",

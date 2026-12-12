@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/eddow/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
+  <img src="https://raw.githubusercontent.com/emedware/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
 </p>
 
 # `@swelte/mcp`
@@ -67,6 +67,6 @@ not line-level.
 
 ## Design docs
 
-- [MCP](https://github.com/eddow/swelte/blob/master/openspec/specs/agent-tooling/reference.md) — MCP server (built)
-- [RPC](https://github.com/eddow/swelte/blob/master/openspec/specs/rpc/reference.md) — `.v` imports, attributes, transport (built)
-- [Types](https://github.com/eddow/swelte/blob/master/openspec/specs/type-projection/reference.md) — V → TS projection (built)
+- [MCP](https://github.com/emedware/swelte/blob/master/openspec/specs/agent-tooling/reference.md) — MCP server (built)
+- [RPC](https://github.com/emedware/swelte/blob/master/openspec/specs/rpc/reference.md) — `.v` imports, attributes, transport (built)
+- [Types](https://github.com/emedware/swelte/blob/master/openspec/specs/type-projection/reference.md) — V → TS projection (built)

@@ -35,9 +35,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/eddow/swelte.git"
+    "url": "git+https://github.com/emedware/swelte.git"
   },
-  "homepage": "https://github.com/eddow/swelte",
+  "homepage": "https://github.com/emedware/swelte",
   "publishConfig": {
     "access": "public"
   },

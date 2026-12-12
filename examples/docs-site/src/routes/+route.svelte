@@ -247,9 +247,12 @@ const groups: { title: string; links: { href: string; label: string }[] }[] = [
 						/>
 					</svg>
 				</label>
-				<a href="https://github.com/eddow/swelte" class="btn btn-ghost btn-sm hidden sm:inline-flex"
-					>GitHub</a
+				<a
+					href="https://github.com/emedware/swelte"
+					class="btn btn-ghost btn-sm hidden sm:inline-flex"
 				>
+					GitHub
+				</a>
 			</div>
 		</div>
 		<main class="flex-1 w-full max-w-5xl mx-auto px-4 py-8">
@@ -275,8 +278,9 @@ const groups: { title: string; links: { href: string; label: string }[] }[] = [
 								href={link.href}
 								class={isActive ? 'menu-active' : ''}
 								aria-current={isActive ? 'page' : undefined}
-								>{link.label}</a
 							>
+								{link.label}
+							</a>
 						</li>
 					{/each}
 				</ul>

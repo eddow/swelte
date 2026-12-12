@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/eddow/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
+  <img src="https://raw.githubusercontent.com/emedware/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
 </p>
 
 # `@swelte/ssr-qjs`
@@ -66,7 +66,7 @@ only: no async render, no streaming.
   shim header).
 * **Cost: ~1MB on top of the binary, ~ms render budget** — measured: 5.1MB → 6.1MB,
   `renderRoute` ~0.012ms in-process, browser `GET /` ~3–12ms wall,
-  16MB cap ≈ 200× the bundle. Full numbers in [openspec/specs/ssr/reference.md](https://github.com/eddow/swelte/blob/master/openspec/specs/ssr/reference.md).
+  16MB cap ≈ 200× the bundle. Full numbers in [openspec/specs/ssr/reference.md](https://github.com/emedware/swelte/blob/master/openspec/specs/ssr/reference.md).
 
 Guard failures retain the existing shell/error fallback by default.
 `SWELTE_SSR_STRICT=1` rejects unexpected renderer fallback with HTTP 500.
@@ -77,6 +77,6 @@ metadata. See `openspec/specs/ssr/reference.md` for the contract and native acce
 
 ## Further reading
 
-* [openspec/specs/ssr/reference.md](https://github.com/eddow/swelte/blob/master/openspec/specs/ssr/reference.md) — the built record: ownership, request path,
+* [openspec/specs/ssr/reference.md](https://github.com/emedware/swelte/blob/master/openspec/specs/ssr/reference.md) — the built record: ownership, request path,
   `@[load]` cascade, measured budgets, gate halves.
 * `c/README.md` — vendored QuickJS version, file list, build.

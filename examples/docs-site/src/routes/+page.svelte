@@ -7,7 +7,7 @@ import { codeHtml } from '#lib/snippets.gen.js'
 <div class="hero bg-base-200 rounded-box">
 	<div class="hero-content text-center py-16">
 		<div class="max-w-2xl">
-			<img src="/favicon.svg" width="96" height="96" alt="Swelte logo" class="mx-auto mb-4" />
+			<img src="/favicon.svg" width="96" height="96" alt="Swelte logo" class="mx-auto mb-4">
 			<div class="badge badge-primary mb-4">V + Svelte 5</div>
 			<h1 class="text-5xl font-bold">Swelte</h1>
 			<p class="py-6 text-lg opacity-80">

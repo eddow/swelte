@@ -47,13 +47,13 @@
     "email": "fmdm@emedware.dev",
     "url": "https://github.com/eddow"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/eddow/swelte.git"
-  },
-  "homepage": "https://github.com/eddow/swelte",
+  "homepage": "https://github.com/emedware/swelte",
   "publishConfig": {
     "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emedware/swelte.git"
   },
   "keywords": [
     "swelte",
