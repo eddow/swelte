@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/emedware/swelte/master/assets/swelte-icon.svg" width="96" height="96" alt="Swelte logo" />
+  <img src="https://swelte.emedware.dev/favicon.svg" width="96" height="96" alt="Swelte logo" />
 </p>
 
 # `@swelte/vvm`
